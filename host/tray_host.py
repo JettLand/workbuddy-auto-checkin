@@ -32,6 +32,8 @@ G.SelectObject.argtypes = [w.HDC, w.HANDLE]
 G.GetTextExtentPoint32W.argtypes = [w.HDC, w.LPCWSTR, ctypes.c_int,
                                     ctypes.POINTER(w.POINT)]
 U.ClientToScreen.argtypes = [w.HWND, ctypes.POINTER(w.POINT)]
+U.RegisterWindowMessageW.restype = w.UINT
+U.RegisterWindowMessageW.argtypes = [w.LPCWSTR]
 # SetWindowPos / SendMessageW 的签名在 main() 集中声明（restype + argtypes）
 
 
@@ -120,7 +122,9 @@ SM_CYSMICON = 50
 GUI_W = 760
 GUI_H = 480
 GUI_TIMER_ID = 1
-GUI_TIMER_MS = 2000
+GUI_TIMER_MS = 2000      # 静默轮询周期（无日志写入时省唤醒）
+GUI_TIMER_FAST_MS = 250  # 活跃轮询周期（本轮有新增时逐条呈现）
+POLL_IDLE_TICKS = 8      # 连续 N 个快 tick 无新增即回退慢周期（250*8=2s）
 GUI_TAIL_BYTES = 4 * 1024 * 1024
 GUI_FONT_H = -17  # 约 12.75pt（96dpi）
 GUI_FONT_FACE = "Microsoft YaHei UI"
@@ -198,6 +202,9 @@ class INITCOMMONCONTROLSEX(ctypes.Structure):
 TICON_B64 = ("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")
 CB_MSG = 0x8001
 APP_MENU = 0x8002
+# 资源管理器重启后任务栏重建时系统广播此消息；返回 0 表示注册失败，
+# _proc 分支以真值判断跳过，避免 msg=0（WM_NULL）误触发托盘重建。
+WM_TASKBAR_CREATED = U.RegisterWindowMessageW("TaskbarCreated")
 
 _state = {"nid": None, "gui": None, "tab": None,
           "edit_cur": None, "edit_hist": None,
@@ -207,6 +214,7 @@ _state = {"nid": None, "gui": None, "tab": None,
           "search_open": False, "miss_at": 0.0,
           "dirty_cur": False, "dirty_hist": False,
           "log_pos": None, "log_carry": b"",
+          "poll_fast": False, "poll_idle": 0,
           "cur_text": "", "hist_text": "",
           "stop": threading.Event(), "last_menu": 0.0, "mutex": None}
 
@@ -381,12 +389,13 @@ def _marker_split(text):
 
 
 def _log_load_full():
-    """全量加载（首次/日志轮转时）：当前页置空起步，历史页取最后一个 daemon started 所在行之前的内容。
+    """全量加载（首次/日志轮转时）：当前页置空起步，历史页收全部已有内容。
 
     首载发生在 payload 线程写出本轮 daemon started 之前（_create_gui 先于
-    payload 线程启动）——若按最后一个 marker 切当前页，必然命中上一轮残留，
-    表现为「先显示上一轮日志、本轮 marker 出现后再整页重设」。改为空白起步：
-    历史页照留，当前页等本轮 marker 出现由 _log_append 建立，其后逐条流式追加。
+    payload 线程启动），此时磁盘上最后一个 marker 属于上一轮。若按它切历史页，
+    上一轮 marker 之后的签到记录会被划给当前页又被置空，永久丢失（表现为
+    「历史信息停在上一轮最后一次启动日」）。故历史页取全部已有内容，当前页
+    空白起步，本轮 marker 出现后由 _log_append 把新一轮流式写入当前页。
     """
     p = _log_path()
     data = b""
@@ -403,9 +412,10 @@ def _log_load_full():
     except OSError:
         _state["log_pos"] = 0
     text = _crlf(data.decode("utf-8", "replace"))
-    idx = _marker_split(text)
     _state["cur_text"] = ""  # 首载空白：当前页只接收本轮启动后的流式日志
-    _state["hist_text"] = text[:idx] if idx != -1 else ""
+    # 历史页收全部已有内容：此时最后一个 marker 可能是上一轮的，若按它切，
+    # 上一轮 marker 之后的记录会被划给当前页又被置空而丢失。
+    _state["hist_text"] = text
 
 
 def _log_append():
@@ -449,8 +459,30 @@ def _log_append():
         _edit_append(_state["edit_cur"], add, 0)
 
 
+def _set_poll_interval(fast):
+    """切换 GUI 轮询周期：活跃用快周期逐条呈现，静默回退慢周期省唤醒。
+
+    仅在实际模式变化时 KillTimer+SetTimer，避免每 tick 空转重建定时器；
+    _state["gui"] 在 _create_gui 创建窗口后即赋值，首载调用时已可用。
+    """
+    if _state["poll_fast"] == fast:
+        return
+    _state["poll_fast"] = fast
+    gui = _state["gui"]
+    if gui:
+        U.KillTimer(gui, GUI_TIMER_ID)
+        U.SetTimer(gui, GUI_TIMER_ID,
+                   GUI_TIMER_FAST_MS if fast else GUI_TIMER_MS, None)
+
+
 def _refresh_log():
-    """定时刷新（流式）：首次全量加载，此后每轮只把新增字节追加进控件。"""
+    """定时刷新（流式）：首次全量加载，此后每轮只把新增字节追加进控件。
+
+    动态周期：首载即切快周期（250ms），payload 随后分批写出的日志可被逐
+    批捕获；连续 POLL_IDLE_TICKS 轮无新增则回退慢周期（2000ms）省唤醒。
+    若首载不切快，定时器以 2000ms 慢周期起步，首轮 tick 时 payload 已把
+    启动日志全写完，一次读入即整批刷新（表现为首启瞬间全刷）。
+    """
     if _state["log_pos"] is None:
         _log_load_full()
         _edit_reset(_state["edit_cur"], _state["cur_text"], 0)
@@ -459,8 +491,19 @@ def _refresh_log():
         _host_log("first load cur=%d hist=%d pos=%s"
                   % (len(_state["cur_text"]), len(_state["hist_text"]),
                      _state["log_pos"]))
+        # 首载即快：payload 线程此时尚未写日志，慢周期首轮 tick 会错过整批
+        _set_poll_interval(True)
         return
+    before = _state["log_pos"]
     _log_append()
+    if _state["log_pos"] > before:
+        _state["poll_idle"] = 0
+        _set_poll_interval(True)
+    elif _state["poll_fast"]:
+        _state["poll_idle"] += 1
+        if _state["poll_idle"] >= POLL_IDLE_TICKS:
+            _state["poll_idle"] = 0
+            _set_poll_interval(False)
 
 
 def _show_tab():
@@ -699,6 +742,28 @@ def _menu(hwnd):
         os._exit(0)
 
 
+def _tray_register():
+    """注册/重建托盘图标（首次启动 + 资源管理器重启后 TaskbarCreated 共用）。
+
+    资源管理器重启会重建任务栏通知区域，所有已注册图标失效，Windows 广播
+    TaskbarCreated 要求窗口主动重新 NIM_ADD 才能恢复；否则图标消失而进程、
+    消息循环仍在，用户无法触达。_bubble 会把 nid.uFlags 改为 NIF_INFO，
+    故每次注册前强制恢复完整注册标志，避免重建后图标/回调/TIP 丢失。
+    """
+    nid = _state["nid"]
+    if not nid:
+        return (0, 0)
+    # 先删后加：资源管理器重启后旧图标可能尚未清理完（广播与销毁有时序
+    # 竞争），直接 NIM_ADD 会因 (hWnd,uID) 仍存在而失败返回 0；删除不存在的
+    # 图标同样返回 0 但无副作用，故统一「删→加」保证重建确定性。
+    S.Shell_NotifyIconW(NIM_DELETE, ctypes.byref(nid))
+    nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP | NIF_SHOWTIP
+    added = S.Shell_NotifyIconW(NIM_ADD, ctypes.byref(nid))
+    nid.uVersion = NOTIFYICON_VERSION_4
+    versioned = S.Shell_NotifyIconW(NIM_SETVERSION, ctypes.byref(nid))
+    return (added, versioned)
+
+
 @WNDPROC
 def _proc(hwnd, msg, wp, lp):
     if msg == CB_MSG:
@@ -716,6 +781,16 @@ def _proc(hwnd, msg, wp, lp):
         return 0
     if msg == WM_LBUTTONDBLCLK:
         _restore()
+        return 0
+    if WM_TASKBAR_CREATED and msg == WM_TASKBAR_CREATED:
+        # 资源管理器重启后任务栏重建： Windows 广播此消息要求窗口重新
+        # NIM_ADD，否则图标消失但进程仍在。回调内异常被吞，须显式留痕。
+        try:
+            added, versioned = _tray_register()
+            _host_log("taskbar recreated: tray_add=%s v4=%s"
+                      % (added, versioned))
+        except Exception as e:
+            _host_log("taskbar recreate failed: %r" % (e,))
         return 0
     if msg == WM_DESTROY:
         U.PostQuitMessage(0)
@@ -1179,6 +1254,8 @@ def main():
     U.LoadCursorW.argtypes = [w.HINSTANCE, ctypes.c_void_p]
     U.SetTimer.restype = ctypes.c_size_t
     U.SetTimer.argtypes = [w.HWND, ctypes.c_size_t, w.UINT, ctypes.c_void_p]
+    U.KillTimer.restype = w.BOOL
+    U.KillTimer.argtypes = [w.HWND, ctypes.c_size_t]
     U.MoveWindow.restype = w.BOOL
     U.MoveWindow.argtypes = [w.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int,
                              ctypes.c_int, w.BOOL]
@@ -1256,9 +1333,7 @@ def main():
                  or U.LoadIconW(None, IDI_APPLICATION))
     nid.szTip = "WorkBuddy 自动签到"
     _state["nid"] = nid
-    added = S.Shell_NotifyIconW(NIM_ADD, ctypes.byref(nid))
-    nid.uVersion = NOTIFYICON_VERSION_4
-    versioned = S.Shell_NotifyIconW(NIM_SETVERSION, ctypes.byref(nid))
+    added, versioned = _tray_register()
     big_icon = (_tray_hicon(32, 32)
                 or U.LoadIconW(None, IDI_APPLICATION))
     gui = _create_gui(inst, big_icon)
