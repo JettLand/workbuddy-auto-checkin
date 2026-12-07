@@ -7,6 +7,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
+import uuid
 import winreg
 
 BASE = os.path.dirname(os.path.abspath(__file__))
@@ -36,6 +37,13 @@ _ACTIVITY_BASE_CANDIDATES = [  # base 变体（主 base 失败时有限探测）
 ]
 _EXPIRY_WARNED = False  # 登录令牌到期弹窗的进程内去重标记
 _EXPIRY_LOG_WARNED = False  # 登录令牌到期日志警告的进程内去重标记
+# 连登奖励自动兑换（v3.10.0）：延迟窗口 + pending 不计数 + 有限重试
+_REDEEM_RETRY_MAX = 3  # 真失败（401/网络/兑换 POST 失败）重试上限
+REDEEM_POLL_MIN = 10  # 机会点节流：兑换 GET 最小间隔（分钟）
+_REDEEM_RETRY_COUNT = 0
+_REDEEM_CHECKED_DATE = None  # 当日完成日期（成功/全 claimed/abandoned）
+_REDEEM_LAST_DATE = None  # 计数跨日归零用
+_REDEEM_LAST_ATTEMPT = None  # 上次机会点时刻（datetime，节流用）
 
 
 def log(msg):
@@ -262,8 +270,11 @@ def checkin_headers(cfg, token):
     return h
 
 
-def post(url, token, uid, domain, headers):
-    req = urllib.request.Request(url, data=b"{}", method="POST")
+def post(url, token, uid, domain, headers, body=None):
+    """body 缺省 b"{}"（签到调用语义不变），兑换传 JSON 字节。"""
+    req = urllib.request.Request(url,
+                                 data=body if body is not None else b"{}",
+                                 method="POST")
     req.add_header("Authorization", "Bearer " + token)
     req.add_header("X-User-Id", uid)
     req.add_header("X-Domain", domain)
@@ -417,7 +428,7 @@ def check_activity(cfg, identity):
         log("activity check -> ZERO (score=%s)" % score)
         _alert("WorkBuddy 自动签到",
                "今日活跃度为 0，请打开 WorkBuddy 完成一次对话以点亮"
-               "活跃地图（连续登录奖励）", "activity zero")
+               "活跃地图", "activity zero")
     _ACTIVITY_CHECKED_DATE = today
     _ACTIVITY_RETRY_COUNT = 0
     return True
@@ -648,6 +659,157 @@ def _activity_tick(cfg):
         _ACTIVITY_RETRY_COUNT += 1
 
 
+def _redeem_bounds(cfg):
+    """当日连登兑换窗口 (threshold, window_end)；时点非法回落 00:20。"""
+    parsed = _parse_hhmm((cfg or {}).get("redeem_check_time")) or (0, 20)
+    now = datetime.datetime.now()
+    threshold = now.replace(hour=parsed[0], minute=parsed[1],
+                            second=0, microsecond=0)
+    return threshold, threshold + datetime.timedelta(
+        hours=ACTIVITY_RETRY_WINDOW_H)
+
+
+def _redeem_due(cfg):
+    """机会点：当日未完成、窗口内、距上次尝试 ≥ REDEEM_POLL_MIN 分钟。"""
+    if _REDEEM_CHECKED_DATE == datetime.date.today().isoformat():
+        return False
+    threshold, end = _redeem_bounds(cfg)
+    now = datetime.datetime.now()
+    if not (threshold <= now < end):
+        return False
+    if _REDEEM_LAST_ATTEMPT is not None and (
+            now - _REDEEM_LAST_ATTEMPT).total_seconds() < REDEEM_POLL_MIN * 60:
+        return False
+    return True
+
+
+def _redeem_attempt(identity, cfg):
+    """查询连登状态并兑换 available 档位，返回 success/pending/error。
+
+    pending＝等待对话点亮（locked 或 POST 403），不消耗失败次数；
+    error＝接口字段缺失 / 401 / 网络错 / 兑换非 409-403 失败。
+    """
+    token, uid, domain = identity
+    base = (cfg.get("api_base") or "").rstrip("/")
+    headers = cfg.get("auth_headers")  # 不带 X-Device-Token（红线 4）
+    code, text = get(base + "/activity/growth/streak",
+                     token, uid, domain, headers)
+    if code == 200:
+        rs = (_resp_data(text).get("redemption_status") or {})
+        tiers = rs.get("tiers")
+        statuses = {k: rs.get(k) for k in (
+            "tier_7d_status", "tier_14d_status", "tier_28d_status")}
+        if (not isinstance(tiers, list) or not tiers
+                or not any(v in ("available", "claimed", "locked")
+                           for v in statuses.values())):
+            log("redeem status unavailable (fields missing)")
+            return "error"
+        log("redeem status: 7d=%s 14d=%s 28d=%s" % (
+            statuses["tier_7d_status"], statuses["tier_14d_status"],
+            statuses["tier_28d_status"]))
+    elif code in (401, 403) or code == 0:
+        log("redeem status skipped (token/network, code=%s)" % code)
+        return "error"
+    else:
+        log("redeem status unavailable (HTTP %s)" % code)
+        return "error"
+
+    any_success = False
+    any_pending = False
+    for t in tiers:
+        tier = t.get("tier") if isinstance(t, dict) else None
+        if not tier:
+            continue
+        status = rs.get("tier_%s_status" % tier)
+        if status == "claimed":
+            continue
+        if status == "available":
+            body = json.dumps({
+                "tier": tier,
+                "client_token": "u-" + str(uuid.uuid4()),
+            }).encode("utf-8")
+            rcode, rtext = post(base + "/activity/growth/redeem",
+                                token, uid, domain, headers, body=body)
+            if rcode == 200:
+                try:
+                    d = json.loads(rtext) or {}
+                    if d.get("code") == 0:
+                        data = d.get("data") or {}
+                        log("redeem %s SUCCESS: credit +%s energy +%s "
+                            "cards +%s chances +%s" % (
+                                tier, data.get("credit_granted"),
+                                data.get("energy_granted"),
+                                data.get("cards_granted"),
+                                data.get("chances_granted")))
+                        any_success = True
+                        continue
+                except Exception:
+                    pass
+                log("redeem %s POST 200 but code!=0" % tier)
+                return "error"
+            if rcode == 403:
+                any_pending = True  # 天数不足＝等待点亮，与 locked 同类
+                continue
+            if rcode == 409:
+                continue  # 已兑换，业务常态
+            log("redeem %s POST failed (code=%s)" % (tier, rcode))
+            return "error"
+        if status == "locked":
+            any_pending = True
+    if any_success:
+        balloon = globals().get("_tray_balloon")
+        if balloon:
+            try:
+                balloon("连登奖励已领取", "连续登录奖励已自动兑换到账")
+            except Exception as e:
+                log("redeem balloon ERROR %s: %s" % (type(e).__name__, e))
+        return "success"
+    if any_pending:
+        log("redeem pending (waiting for activity to light up)")
+        return "pending"
+    return "success"  # 全部 claimed（历史已领）
+
+
+def _redeem_tick(cfg):
+    """一次兑换机会点：跨日归零 + pending 不计数 + 真失败有限重试。"""
+    global _REDEEM_RETRY_COUNT, _REDEEM_CHECKED_DATE, _REDEEM_LAST_DATE
+    global _REDEEM_LAST_ATTEMPT
+    today = datetime.date.today().isoformat()
+    # 跨日先归零（必须在触顶判断之前，复用 _activity_tick 同类 bug 教训）
+    if _REDEEM_LAST_DATE != today:
+        _REDEEM_RETRY_COUNT = 0
+        _REDEEM_LAST_DATE = today
+        _REDEEM_LAST_ATTEMPT = None
+    if _REDEEM_CHECKED_DATE == today:
+        return
+    threshold, end = _redeem_bounds(cfg)
+    now = datetime.datetime.now()
+    if now >= end:
+        if _REDEEM_RETRY_COUNT > 0:
+            log("redeem abandoned (retry window elapsed)")
+            _REDEEM_CHECKED_DATE = today
+        return
+    if _REDEEM_RETRY_COUNT >= _REDEEM_RETRY_MAX:
+        log("redeem abandoned (retry limit %d)" % _REDEEM_RETRY_MAX)
+        _REDEEM_CHECKED_DATE = today
+        return
+    if not _redeem_due(cfg):
+        return
+    _REDEEM_LAST_ATTEMPT = datetime.datetime.now()
+    try:
+        identity = wbcredential.get_identity()
+    except Exception as e:
+        log("redeem identity ERROR %s: %s" % (type(e).__name__, e))
+        _REDEEM_RETRY_COUNT += 1
+        return
+    kind = _redeem_attempt(identity, cfg)
+    if kind == "success":
+        _REDEEM_CHECKED_DATE = today
+    elif kind == "error":
+        _REDEEM_RETRY_COUNT += 1
+    # pending：不置标记、不计数，等下个机会点（对话点亮慢的应对核心）
+
+
 def _retry_network(cfg):
     """网络类失败（run_once 归为 error）的当日有限重试。
 
@@ -738,8 +900,10 @@ def main():
                 break
             cfg = new_cfg
             _activity_tick(cfg)  # 巡检机会点判定（窗口内才检测）
+            _redeem_tick(cfg)  # 连登兑换机会点（窗口/节流在 tick 内判定）
         _run("schedule")
         _activity_tick(_read_config())  # 签到后判一次（启动/对点位补检）
+        _redeem_tick(_read_config())  # 签到后判一次（未到阈值则静默）
 
 
 if __name__ == "__main__":

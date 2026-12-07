@@ -4,6 +4,18 @@
 
 ---
 
+## [3.10.0] — 2026-12-07
+
+**新增连登奖励自动兑换（延迟窗口 + pending 不计数 + 有限重试）**
+
+- **立项**：阁主屡次忘记领取第 28 天连续登录巅峰奖励（150 积分 + 5 能量 + 1 补登卡 + 1 抽奖）。取证确认这是独立于签到积分、活跃地图的第三套体系（`GET /v2/activity/growth/streak` + `POST /v2/activity/growth/redeem`）；两竞品源码交叉验证 + 本机只读探测 200，活动接口无需设备令牌。阁主裁定：触发须延迟或带重试（定时对话点亮慢于 00:05 签到），其余按方案实施。
+- **改动**：
+  - `payload.py`：新增 `_redeem_bounds()` / `_redeem_due()` / `_redeem_attempt()` / `_redeem_tick()`；`redeem_check_time`（默认 `00:20`）窗口 2h、`REDEEM_POLL_MIN=10` 分钟机会点节流、`_REDEEM_RETRY_MAX=3` 真失败上限、跨日归零在 tick 开头；**三态分离**——`locked`/POST 403 记 pending（等待对话点亮，不计数、不置当日完成），401/网络错/兑换失败才计失败；全部 `claimed` 或任一兑换成功置当日完成；`available` 档以新生成 uuid4 作 `client_token` 兑换，`409` 静默。复用 `get()` / `post()` / `get_identity()` / 60s 分段主循环；`post()` 增加可选 `body` 形参（默认 `b"{}"`，签到语义不变）；兑换用 `auth_headers`，不带设备令牌。
+  - `config.json`：新增 `redeem_check_time`（`00:20`）；GUI「确认保存」为读-改-写原子写回，保留该键。
+  - `README.md`：版本行 v3.10.0 + 新增能力条目 + 配置键表；纠正活跃度告警文案把「活跃地图」误称「连续登录奖励」的表述漂移。
+- **验证**：`py_compile` 全绿；机检探针 24/24（窗口五分支 / 状态四分支 / 幂等 client_token 不同 / 403-409 静默 / 401 与网络错计数不弹窗 / 三态完成条件 / 触顶 abandoned / post 缺省 body 不变）；副本与回源文件逐字节一致，`git diff --stat` 仅两代码文件；真实接口只读复验 `/streak` 与 `/redeem/summary` 均 200，解析输出 `redeem status: 7d=locked 14d=locked 28d=locked`，返回 `pending`、零 POST。
+- **边界**：本期不含自动补登卡、抽奖、GUI 时点输入框；纯 `pending` 到窗口结束不记 abandoned、次日跨日重来；过点不补。外置 `.py` 免重打包，旧实例需重启加载。
+
 ## [3.9.0] — 2026-12-07
 
 **新增当日活跃度巡检 + 设置标签页（可配置签到/巡检时点）+ 有限自愈**
