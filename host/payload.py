@@ -26,6 +26,11 @@ _ACTIVITY_RETRY_MAX = 3  # 单日检测失败重试次数上限
 _ACTIVITY_RETRY_COUNT = 0
 _ACTIVITY_CHECKED_DATE = None  # 当日检测完成（活跃/零活跃告警）日期
 _ACTIVITY_LAST_DATE = None  # 计数跨日归零用
+# 签到后活跃度早检（v3.11.0）：确认定时对话任务是否成功点亮，独立于 16:00 巡检
+_EARLY_ACTIVE_DATE = None  # 当日早检出结论（active 或告警已发）的日期
+_EARLY_FIRST_ZERO = None  # 首次查到 0 活跃的时刻（datetime，复查节流用）
+_EARLY_LAST_DATE = None  # 计数跨日归零用
+EARLY_RECHECK_MIN = 10  # 首次 0 活跃后的复查间隔（分钟）
 _ACTIVITY_PATH_CANDIDATES = [  # 接口漂移自探测候选（≤3，超时 ≤5s）
     "/activity/growth/heatmap",
     "/activity/growth/heat-map",
@@ -434,6 +439,67 @@ def check_activity(cfg, identity):
     return True
 
 
+def _activity_early_tick(cfg, probe=False):
+    """签到后活跃度早检：确认定时对话任务是否点亮活跃地图（v3.11.0）。
+
+    用 redeem_check_time（签到后 5 分钟）作时点，与兑换同窗口、零新增配置。
+    与 16:00 常规巡检状态独立——不碰 _ACTIVITY_CHECKED_DATE，巡检当日仍会
+    再查一次，互不干扰。首次查到 0 不急报（对话自动化可能尚未跑完），隔
+    EARLY_RECHECK_MIN 分钟复查仍为 0 才弹窗，抑制误报。
+
+    probe=True 时不发弹窗（供机检探针纯逻辑验证），返回值语义不变。
+    返回 (done, alerted)：done=当日已出结论，alerted=本次发了告警。
+    """
+    global _EARLY_ACTIVE_DATE, _EARLY_FIRST_ZERO, _EARLY_LAST_DATE
+    today = datetime.date.today().isoformat()
+    # 跨日先归零（必须在触顶判断之前，复用 _activity_tick 同类 bug 教训）
+    if _EARLY_LAST_DATE != today:
+        _EARLY_ACTIVE_DATE = None
+        _EARLY_FIRST_ZERO = None
+        _EARLY_LAST_DATE = today
+    if _EARLY_ACTIVE_DATE == today:
+        return True, False  # 当日已出结论
+    threshold, end = _redeem_bounds(cfg)
+    now = datetime.datetime.now()
+    if not (threshold <= now < end):
+        return False, False  # 未到时点或过点不补
+    if _EARLY_FIRST_ZERO is not None and (
+            now - _EARLY_FIRST_ZERO).total_seconds() < EARLY_RECHECK_MIN * 60:
+        return False, False  # 复查节流：距首次 0 未满 10min
+    try:
+        identity = wbcredential.get_identity()
+    except Exception as e:
+        log("activity early identity ERROR %s: %s" % (type(e).__name__, e))
+        return False, False  # 令牌错只记日志，下个机会点再试（同 check_activity）
+    token, uid, domain = identity
+    paths = cfg.get("activity_paths") or ["/activity/growth/heatmap"]
+    kind, data = _activity_fetch(cfg, token, uid, domain, paths)
+    if kind != "ok" or not data:
+        log("activity early check skipped (token/network/path)")
+        return False, False  # 接口/令牌错只记日志，不误报
+    active = data.get("is_active")
+    score = data.get("score") or 0
+    if active is True or (active is None and isinstance(score, (int, float))
+                          and score > 0):
+        log("activity early -> active (score=%s, probe=%s)" % (score, probe))
+        _EARLY_ACTIVE_DATE = today
+        return True, False
+    # 零活跃：首次只记时刻不弹窗；复查仍 0 才告警
+    if _EARLY_FIRST_ZERO is None:
+        _EARLY_FIRST_ZERO = now
+        log("activity early -> ZERO first seen (score=%s), "
+            "recheck after %dmin" % (score, EARLY_RECHECK_MIN))
+        return False, False
+    log("activity early -> ZERO recheck still zero (score=%s)" % score)
+    _EARLY_ACTIVE_DATE = today
+    if not probe:
+        _alert("WorkBuddy 自动签到",
+               "签到后活跃度检测为 0，定时对话任务可能失败——请确认今日"
+               "已完成一次对话以点亮活跃地图（签到积分与活跃地图是两套体系）。",
+               "activity early zero")
+    return True, True
+
+
 def _token_expiry_info(cfg):
     """读取登录令牌到期信息，返回 (到期时刻文本, 剩余天数)；无有效期返回 (None, None)。
 
@@ -660,8 +726,8 @@ def _activity_tick(cfg):
 
 
 def _redeem_bounds(cfg):
-    """当日连登兑换窗口 (threshold, window_end)；时点非法回落 00:20。"""
-    parsed = _parse_hhmm((cfg or {}).get("redeem_check_time")) or (0, 20)
+    """当日连登兑换窗口 (threshold, window_end)；时点非法回落 00:10。"""
+    parsed = _parse_hhmm((cfg or {}).get("redeem_check_time")) or (0, 10)
     now = datetime.datetime.now()
     threshold = now.replace(hour=parsed[0], minute=parsed[1],
                             second=0, microsecond=0)
@@ -803,11 +869,14 @@ def _redeem_tick(cfg):
         _REDEEM_RETRY_COUNT += 1
         return
     kind = _redeem_attempt(identity, cfg)
-    if kind == "success":
-        _REDEEM_CHECKED_DATE = today
-    elif kind == "error":
+    if kind == "error":
+        # 令牌/网络错保留有限重试（这类请求有意义，非无意义轮询）
         _REDEEM_RETRY_COUNT += 1
-    # pending：不置标记、不计数，等下个机会点（对话点亮慢的应对核心）
+    else:
+        # success 全 claimed 或 pending（locked/403）均当日即止：
+        # 连登天数按天累计、每天最多 +1，当天对话补不齐整天数——
+        # pending 重试 12 次全是徒劳，按阁主裁定收敛为每天 1 次 GET。
+        _REDEEM_CHECKED_DATE = today
 
 
 def _retry_network(cfg):
@@ -900,10 +969,12 @@ def main():
                 break
             cfg = new_cfg
             _activity_tick(cfg)  # 巡检机会点判定（窗口内才检测）
+            _activity_early_tick(cfg)  # 签到后活跃度早检（窗口/复查在 tick 内判定）
             _redeem_tick(cfg)  # 连登兑换机会点（窗口/节流在 tick 内判定）
         _run("schedule")
         _activity_tick(_read_config())  # 签到后判一次（启动/对点位补检）
         _redeem_tick(_read_config())  # 签到后判一次（未到阈值则静默）
+        _activity_early_tick(_read_config())  # 签到后判一次（未到阈值则静默）
 
 
 if __name__ == "__main__":
