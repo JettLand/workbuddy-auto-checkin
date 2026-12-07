@@ -7,7 +7,6 @@ import sys
 import time
 import urllib.error
 import urllib.request
-import uuid
 import winreg
 
 BASE = os.path.dirname(os.path.abspath(__file__))
@@ -58,6 +57,21 @@ def log(msg):
     with open(LOG, "a", encoding="utf-8") as f:
         f.write(line + "\n")
     print(line, flush=True)
+
+
+def _new_client_token():
+    """生成标准 UUID4 字符串作兑换幂等 token，不依赖 uuid 模块。
+
+    冻结 exe（引导器模式仅冻结 boot.py）的 hidden-import 集合未含 uuid，
+    import uuid 会令 payload 线程启动即崩（no-console 静默吞异常，表现为
+    当前信息页恒空）。用 os.urandom 就地构造等价 UUID4：version=4、
+    variant=10xx，格式与 uuid.uuid4() 完全一致，服务端幂等语义不变。
+    """
+    b = bytearray(os.urandom(16))
+    b[6] = (b[6] & 0x0F) | 0x40  # version 4
+    b[8] = (b[8] & 0x3F) | 0x80  # RFC 4122 variant (10xxxxxx)
+    h = b.hex()
+    return "%s-%s-%s-%s-%s" % (h[0:8], h[8:12], h[12:16], h[16:20], h[20:32])
 
 
 def _alert(title, msg, tag):
@@ -802,7 +816,7 @@ def _redeem_attempt(identity, cfg):
         if status == "available":
             body = json.dumps({
                 "tier": tier,
-                "client_token": "u-" + str(uuid.uuid4()),
+                "client_token": "u-" + _new_client_token(),
             }).encode("utf-8")
             rcode, rtext = post(base + "/activity/growth/redeem",
                                 token, uid, domain, headers, body=body)

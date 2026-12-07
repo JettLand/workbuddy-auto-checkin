@@ -4,6 +4,18 @@
 
 ---
 
+## [3.12.1] — 2026-12-07
+
+**修复：冻结 exe 缺 `uuid` 模块导致 payload 线程启动即崩（当前信息页恒空）**
+
+- **现象**：阁主反馈首启后「当前信息」页恒为空。取证发现 16:49 那轮托盘 `host.log` 有 `first load cur=0`、`host ready`，但 `daemon.log` 零新增（停在 14:33）——payload 线程未写出 `daemon started`。
+- **根因**：v3.10.0（15:32 提交）为连登兑换引入 `import uuid`，但冻结 exe（11-26 打包，引导器模式仅冻结 `boot.py`）的 hidden-import 集合未含 `uuid`；外置 `payload.py` 运行时 `import uuid` 抛 `ModuleNotFoundError`，no-console 静默吞异常，payload 线程启动即崩。14:33 及更早各轮（v3.10 之前）均正常，16:49 是 v3.10+ 首次真机启动，与推断完全吻合。用冻结 exe 副本实测：原 payload 崩溃、去掉 uuid 即恢复，实证闭环。
+- **修复**：`payload.py` 删除 `import uuid`，新增 `_new_client_token()` 用 `os.urandom` 就地构造标准 UUID4（version=4、variant=10xx，格式与 `uuid.uuid4()` 完全一致）作兑换 `client_token`——纯标准库、零重打包、服务端幂等语义不变。持此方案而非「重打包 exe 加 uuid」，以守住「外置 .py 免重打包」核心架构、避免今后每加 import 再踩同类坑。
+- **验证**：`py_compile` 全绿；2000 次生成全唯一、格式 100% 合规、`uuid` 未进 `sys.modules`；冻结 exe 副本实跑 daemon.log 完整恢复。
+- **影响面**：仅 `payload.py` + `README.md` 版本号 + 本条。外置 `.py` 免重打包，重启托盘即生效。
+
+---
+
 ## [3.12.0] — 2026-12-07
 
 **连登兑换时点绑定签到 + 低概率竞态与瑕疵收敛**
