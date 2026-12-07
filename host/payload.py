@@ -88,7 +88,8 @@ def _registry_roots():
 
 
 def _candidate_roots(cfg):
-    """客户端安装根候选（有序去重）：配置路径上溯 → 注册表 → 常见位置（环境变量拼接）。"""
+    """客户端安装根候选（有序去重）：配置路径上溯 → 注册表 → 常见位置（环境变量拼接）
+    → 各根下 versions/* 子目录（客户端 5.12+ 改为版本化安装布局）。"""
     roots = []
     addon = (os.environ.get("WB_CHECKIN_TURING_ADDON")
              or cfg.get("turing_addon_dir") or "").strip()
@@ -101,8 +102,20 @@ def _candidate_roots(cfg):
         base = os.environ.get(env)
         if base:
             roots.append(os.path.join(base, "WorkBuddy"))
+    expanded = []
+    for base in roots:
+        expanded.append(base)
+        try:
+            vdir = os.path.join(base, "versions")
+            if os.path.isdir(vdir):
+                for name in sorted(os.listdir(vdir), reverse=True):
+                    sub = os.path.join(vdir, name)
+                    if os.path.isdir(sub):
+                        expanded.append(sub)
+        except OSError:
+            pass
     seen, out = set(), []
-    for r in roots:
+    for r in expanded:
         if r not in seen:
             seen.add(r)
             out.append(r)

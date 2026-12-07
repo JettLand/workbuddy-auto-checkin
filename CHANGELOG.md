@@ -4,6 +4,16 @@
 
 ---
 
+## [3.8.2] — 2026-12-07
+
+**图灵盾路径自适应：兼容客户端 5.12+ 版本化安装布局**
+
+- **立项**：客户端更新到 5.12.3 后弹窗告警「图灵盾参数自动发现失败」，日志 `turing discovery failed entirely`、`device token unavailable; posting without it`（12-07 12:05 手动触发），而同日 00:05 自动签到仍正常（len=655、verify ok）——故障发生在客户端更新之后。
+- **根因取证**：客户端 5.12.3 把安装结构由扁平 `<root>/resources/...` 改为版本化 `<root>/versions/5.12.3/resources/...`；`payload._candidate_roots()` 只探 `<root>/resources/...`，新版多一层版本号 → 全部候选落空 → 发现全败降级无令牌直发。三个参数值本身未漂（channelId 109144 / WorkBuddy / genieVersion 5.12.3），实测新版 SDK 用原参数产出 `v3:` 令牌 len=655，与更新前一致。
+- **改动**：`_candidate_roots()` 在基础根之外，为每个根展开其 `versions/*` 子目录作为候选（倒序、目录存在校验、去重，版本号不硬编码）；发现主体 `_turing_params()` 不动。同步把 `config.json` 缓存的 `turing_addon_dir` / `turing_product_version` 更新到 5.12.3。
+- **验证**：`py_compile` OK；隔离 config（清空 turing 缓存）走全发现路径 → 自动定位 `versions/5.12.3`、写回配置、产出 v3 令牌；真实 config 走缓存直读 → v3 令牌 len=695（正常世代漂移）；候选根列表正确展开版本子目录。
+- 外置 `.py` 改动免重打包；旧实例需重启加载。
+
 ## [3.8.1] — 2026-12-07
 
 **复核判据修复：移除恒失效的 checkin_dates 判据**
