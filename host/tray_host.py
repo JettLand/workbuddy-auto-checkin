@@ -645,7 +645,10 @@ def _bubble(title, text, warn):
 def _notify(title, text):
     """缺卡告警双通道：托盘气泡（约 10 秒自消）+ 置顶模态弹窗（不点不消失）。
 
-    弹窗阻塞 payload 线程直到点击——00:05 后本无其他任务，无实际影响。
+    弹窗阻塞 payload 线程直到点击；期间 16:00 巡检 / 00:10 兑换 / 早检 tick
+    暂停（同一 payload 线程串行），但告警内容多为重复提醒、点击后恢复，
+    GUI 消息循环在独立线程仍响应。属已知权衡——不改造为 GUI 线程弹窗以
+    避免新消息处理与回调异常风险（WNDPROC 异常吞没教训）。
     """
     _bubble(title, text, True)
     _host_log("balloon title=%s text=%s" % (title[:20], text[:40]))

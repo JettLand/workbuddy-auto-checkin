@@ -22,6 +22,7 @@ RETRY_MAX = 6  # 网络类失败当日重试上限；间隔 10min*次数（累�
 # 活跃度巡检（v3.9.0）：时点可配置、有限自愈、服务端权威判据
 SLEEP_SLICE_S = 60  # 主循环分段唤醒周期：时间配置改动 ≤60s 生效
 ACTIVITY_RETRY_WINDOW_H = 2  # 巡检机会窗口＝阈值起 2h（兼作重试时间上界）
+CHECKIN_REDEEM_OFFSET_MIN = 5  # 兑换/早检窗口＝签到时点 + 5min（绑定签到时点，非独立硬编码）
 _ACTIVITY_RETRY_MAX = 3  # 单日检测失败重试次数上限
 _ACTIVITY_RETRY_COUNT = 0
 _ACTIVITY_CHECKED_DATE = None  # 当日检测完成（活跃/零活跃告警）日期
@@ -216,16 +217,18 @@ def _turing_params(cfg):
                   "turing_channel_id": cid,
                   "turing_product_name": name,
                   "turing_product_version": ver}
-        if _save_config(params, cfg):
+        # 不传 cfg：从磁盘重读再合并，避免覆盖 GUI「确认保存」并发写入的时点键
+        if _save_config(params):
             log("turing params discovered at %s -> config updated" % root)
         else:
             log("turing config write failed (discovery at %s)" % root)
         cfg.update(params)
         return (new_addon, cid, name, ver)
     if addon and os.path.isdir(addon):
+        # 动态发现优先；以下仅为全败最后兜底（version 随 config 现值更新）
         return (addon, int(cfg.get("turing_channel_id") or 109144),
                 str(cfg.get("turing_product_name") or "WorkBuddy"),
-                str(cfg.get("turing_product_version") or "5.11.3"))
+                str(cfg.get("turing_product_version") or "5.12.3"))
     log("turing discovery failed entirely")
     _alert("WorkBuddy 自动签到",
            "图灵盾参数自动发现失败，今日签到可能不计入活动日历，"
@@ -442,7 +445,7 @@ def check_activity(cfg, identity):
 def _activity_early_tick(cfg, probe=False):
     """签到后活跃度早检：确认定时对话任务是否点亮活跃地图（v3.11.0）。
 
-    用 redeem_check_time（签到后 5 分钟）作时点，与兑换同窗口、零新增配置。
+    与兑换共用由 checkin_time 派生的窗口（签到后 5 分钟），零新增配置。
     与 16:00 常规巡检状态独立——不碰 _ACTIVITY_CHECKED_DATE，巡检当日仍会
     再查一次，互不干扰。首次查到 0 不急报（对话自动化可能尚未跑完），隔
     EARLY_RECHECK_MIN 分钟复查仍为 0 才弹窗，抑制误报。
@@ -726,11 +729,18 @@ def _activity_tick(cfg):
 
 
 def _redeem_bounds(cfg):
-    """当日连登兑换窗口 (threshold, window_end)；时点非法回落 00:10。"""
-    parsed = _parse_hhmm((cfg or {}).get("redeem_check_time")) or (0, 10)
+    """当日兑换/早检窗口 (threshold, end)：绑定签到时点 + 5min。
+
+    时点真源为 checkin_time（设置页可改），派生 CHECKIN_REDEEM_OFFSET_MIN
+    分钟作阈值；非法/缺失回落 SCHEDULE 默认签到时点（(0,5)→00:10）。
+    改签到时间后兑换与早检自动跟随，零新增配置键。旧 config 若残留
+    redeem_check_time 一律忽略。
+    """
+    checkin = _parse_hhmm((cfg or {}).get("checkin_time")) or SCHEDULE[0]
     now = datetime.datetime.now()
-    threshold = now.replace(hour=parsed[0], minute=parsed[1],
+    threshold = now.replace(hour=checkin[0], minute=checkin[1],
                             second=0, microsecond=0)
+    threshold += datetime.timedelta(minutes=CHECKIN_REDEEM_OFFSET_MIN)
     return threshold, threshold + datetime.timedelta(
         hours=ACTIVITY_RETRY_WINDOW_H)
 
@@ -973,8 +983,8 @@ def main():
             _redeem_tick(cfg)  # 连登兑换机会点（窗口/节流在 tick 内判定）
         _run("schedule")
         _activity_tick(_read_config())  # 签到后判一次（启动/对点位补检）
-        _redeem_tick(_read_config())  # 签到后判一次（未到阈值则静默）
         _activity_early_tick(_read_config())  # 签到后判一次（未到阈值则静默）
+        _redeem_tick(_read_config())  # 签到后判一次（未到阈值则静默）
 
 
 if __name__ == "__main__":

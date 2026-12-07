@@ -22,7 +22,6 @@
   },
   "checkin_time": "00:05",
   "activity_check_time": "16:00",
-  "redeem_check_time": "00:10",
   "activity_paths": [
     "/activity/growth/heatmap"
   ]
