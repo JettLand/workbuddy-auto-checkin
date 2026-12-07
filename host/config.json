@@ -1,6 +1,9 @@
 {
   "entry_script": "tray_host.py",
-  "required_files": ["payload.py", "wbcredential.py"],
+  "required_files": [
+    "payload.py",
+    "wbcredential.py"
+  ],
   "api_base": "https://copilot.tencent.com/v2",
   "turing_addon_dir": "D:/Program Files/WorkBuddy/versions/5.12.3/resources/app.asar.unpacked/native/turing-sdk",
   "turing_channel_id": 109144,
@@ -16,5 +19,10 @@
   "auth_headers": {
     "X-Domain": "www.workbuddy.cn",
     "Content-Type": "application/json"
-  }
+  },
+  "checkin_time": "00:05",
+  "activity_check_time": "16:00",
+  "activity_paths": [
+    "/activity/growth/heatmap"
+  ]
 }

@@ -16,8 +16,24 @@ import wbcredential
 CONFIG_FILE = os.environ.get("WB_CHECKIN_CONFIG") or os.path.join(
     BASE, "config.json")
 LOG = os.path.join(BASE, "logs", "daemon.log")
-SCHEDULE = [(0, 5)]
+SCHEDULE = [(0, 5)]  # checkin_time 解析失败时的兜底默认签到时点
 RETRY_MAX = 6  # 网络类失败当日重试上限；间隔 10min*次数（累计约 3.5h）
+# 活跃度巡检（v3.9.0）：时点可配置、有限自愈、服务端权威判据
+SLEEP_SLICE_S = 60  # 主循环分段唤醒周期：时间配置改动 ≤60s 生效
+ACTIVITY_RETRY_WINDOW_H = 2  # 巡检机会窗口＝阈值起 2h（兼作重试时间上界）
+_ACTIVITY_RETRY_MAX = 3  # 单日检测失败重试次数上限
+_ACTIVITY_RETRY_COUNT = 0
+_ACTIVITY_CHECKED_DATE = None  # 当日检测完成（活跃/零活跃告警）日期
+_ACTIVITY_LAST_DATE = None  # 计数跨日归零用
+_ACTIVITY_PATH_CANDIDATES = [  # 接口漂移自探测候选（≤3，超时 ≤5s）
+    "/activity/growth/heatmap",
+    "/activity/growth/heat-map",
+    "/activity/growth/calendar",
+]
+_ACTIVITY_BASE_CANDIDATES = [  # base 变体（主 base 失败时有限探测）
+    "https://copilot.tencent.com/v2",
+    "https://www.workbuddy.cn/v2",
+]
 _EXPIRY_WARNED = False  # 登录令牌到期弹窗的进程内去重标记
 _EXPIRY_LOG_WARNED = False  # 登录令牌到期日志警告的进程内去重标记
 
@@ -44,6 +60,31 @@ def _alert(title, msg, tag):
         log("alert -> tray balloon sent (%s)" % tag)
     except Exception as e:
         log("alert ERROR %s: %s" % (type(e).__name__, e))
+
+
+def _save_config(updates, cfg=None):
+    """原子写回 config 的若干键（tmp+json.dump+os.replace）。
+
+    供设备令牌发现（一次写 4 键，保持原子性）与活跃度路径自探测共用；
+    失败记日志返回 False，不抛异常（两类场景均属"写回失败但主流程可继续"）。
+    cfg 传入时以其内存值为基准合并（设备令牌发现，保留原语义），
+    否则从磁盘重读（活跃度自探测，避免覆盖 GUI 确认保存的并发写入）。
+    """
+    try:
+        if cfg is not None:
+            merged = dict(cfg)
+        else:
+            with open(CONFIG_FILE, "r", encoding="utf-8-sig") as f:
+                merged = json.load(f)
+        merged.update(updates)
+        tmp = CONFIG_FILE + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(merged, f, ensure_ascii=False, indent=2)
+        os.replace(tmp, CONFIG_FILE)
+        return True
+    except (OSError, ValueError) as e:
+        log("config write failed: %s" % e)
+        return False
 
 
 def _registry_roots():
@@ -162,18 +203,11 @@ def _turing_params(cfg):
                   "turing_channel_id": cid,
                   "turing_product_name": name,
                   "turing_product_version": ver}
-        try:
-            merged = dict(cfg)
-            merged.update(params)
-            tmp = CONFIG_FILE + ".tmp"
-            with open(tmp, "w", encoding="utf-8") as f:
-                json.dump(merged, f, ensure_ascii=False, indent=2)
-            os.replace(tmp, CONFIG_FILE)
-            cfg.update(params)
+        if _save_config(params, cfg):
             log("turing params discovered at %s -> config updated" % root)
-        except OSError as e:
-            log("turing config write failed: %s" % e)
-            cfg.update(params)
+        else:
+            log("turing config write failed (discovery at %s)" % root)
+        cfg.update(params)
         return (new_addon, cid, name, ver)
     if addon and os.path.isdir(addon):
         return (addon, int(cfg.get("turing_channel_id") or 109144),
@@ -276,6 +310,117 @@ def _resp_data(text):
         return (json.loads(text) or {}).get("data") or {}
     except Exception:
         return {}
+
+
+def get(url, token, uid, domain, headers, timeout=15):
+    """GET 变体（活跃度取数）：与 post() 同鉴权头，无 body。
+
+    code 语义与 post() 一致——200 正常、HTTP 错码原样、网络错 0。
+    """
+    req = urllib.request.Request(url, method="GET")
+    req.add_header("Authorization", "Bearer " + token)
+    req.add_header("X-User-Id", uid)
+    req.add_header("X-Domain", domain)
+    req.add_header("Content-Type", "application/json")
+    for name, value in (headers or {}).items():
+        if name.lower() not in ("content-type", "x-domain"):
+            req.add_header(name, value)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return r.getcode(), r.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as e:
+        return e.code, e.read().decode("utf-8", "replace")
+    except Exception as e:
+        return 0, "ERR:" + str(e)
+
+
+def _activity_fetch(cfg, token, uid, domain, paths, timeout=15):
+    """遍历候选路径取 heatmap data.today。
+
+    返回 (kind, today)：kind='ok' 拿到 today 字典；'auth' 令牌/网络错；
+    'missing' 全部路径 404 或字段缺失。三种 kind 供上层分别处置。
+    """
+    base = (cfg.get("api_base") or "").rstrip("/")
+    headers = cfg.get("auth_headers")
+    for path in paths:
+        code, text = get(base + path, token, uid, domain, headers, timeout)
+        if code == 200:
+            today = (_resp_data(text).get("today") or {})
+            if isinstance(today, dict) and today:
+                return "ok", today
+        elif code in (401, 403) or code == 0:
+            return "auth", None
+    return "missing", None
+
+
+def _activity_rediscover(cfg, token, uid, domain):
+    """接口漂移自探测：候选路径 × base 变体有限探测一轮。
+
+    命中返回新 path 并原子写回 config.activity_paths；全败返回 None。
+    候选数 ≤3、单次超时 ≤5s；只处理 404/字段缺失，不覆盖 auth 错误。
+    """
+    for base in _ACTIVITY_BASE_CANDIDATES:
+        probe_cfg = dict(cfg)
+        probe_cfg["api_base"] = base
+        for path in _ACTIVITY_PATH_CANDIDATES:
+            kind, today = _activity_fetch(
+                probe_cfg, token, uid, domain, [path], timeout=5)
+            if kind == "ok":
+                if _save_config({"activity_paths": [path]}):
+                    log("activity path rediscovered -> %s (base %s)"
+                        % (path, base))
+                else:
+                    log("activity path rediscovered -> %s (config write failed)"
+                        % path)
+                cfg["activity_paths"] = [path]
+                cfg["api_base"] = base
+                return path
+            if kind == "auth":
+                # 探测途中令牌失效：不做替换，交上层按 auth 处置
+                return None
+    return None
+
+
+def check_activity(cfg, identity):
+    """当日活跃度巡检：服务端权威判据 today.is_active，零活跃告警。
+
+    identity 由主循环注入，与签到同凭证语义。返回 True=检测完成
+    （活跃/零活跃告警/已判定不打扰），False=失败（触发有限重试）。
+    失败一律只记日志、不弹窗，避免登录态失效时误报 0 活跃。
+    """
+    global _ACTIVITY_RETRY_COUNT, _ACTIVITY_CHECKED_DATE, _ACTIVITY_LAST_DATE
+    today = datetime.date.today().isoformat()
+    if _ACTIVITY_CHECKED_DATE == today:
+        return True  # 去重（正常由 _activity_due 拦截，此处双保险）
+    if _ACTIVITY_LAST_DATE != today:
+        _ACTIVITY_RETRY_COUNT = 0
+        _ACTIVITY_LAST_DATE = today
+    token, uid, domain = identity
+    paths = cfg.get("activity_paths") or ["/activity/growth/heatmap"]
+    kind, data = _activity_fetch(cfg, token, uid, domain, paths)
+    if kind == "missing":
+        if _activity_rediscover(cfg, token, uid, domain) is not None:
+            kind, data = _activity_fetch(cfg, token, uid, domain,
+                                         cfg.get("activity_paths"))
+    if kind == "auth":
+        log("activity check skipped (token/network)")
+        return False
+    if kind != "ok" or not data:
+        log("activity path unavailable")
+        return False
+    active = data.get("is_active")
+    score = data.get("score") or 0
+    if active is True or (active is None and isinstance(score, (int, float))
+                          and score > 0):
+        log("activity check -> active (score=%s)" % score)
+    else:
+        log("activity check -> ZERO (score=%s)" % score)
+        _alert("WorkBuddy 自动签到",
+               "今日活跃度为 0，请打开 WorkBuddy 完成一次对话以点亮"
+               "活跃地图（连续登录奖励）", "activity zero")
+    _ACTIVITY_CHECKED_DATE = today
+    _ACTIVITY_RETRY_COUNT = 0
+    return True
 
 
 def _token_expiry_info(cfg):
@@ -401,17 +546,106 @@ def verify_checkin(cfg, identity):
     return False
 
 
-def next_run_at():
-    """返回下一个定时点的绝对时刻；避免秒数往返换算造成的 1 秒漂移。"""
+def _parse_hhmm(value):
+    """解析 HH:MM（00:00–23:59）；非法返回 None。"""
+    if not isinstance(value, str):
+        return None
+    try:
+        hh, mm = value.split(":")
+        h, m = int(hh), int(mm)
+        if 0 <= h <= 23 and 0 <= m <= 59:
+            return (h, m)
+    except (ValueError, TypeError):
+        pass
+    return None
+
+
+def _schedule_from_cfg(cfg):
+    """签到时点列表：优先 cfg.checkin_time，非法回落到 SCHEDULE。"""
+    if cfg:
+        parsed = _parse_hhmm(cfg.get("checkin_time"))
+        if parsed:
+            return [parsed]
+    return SCHEDULE
+
+
+def next_run_at(cfg=None):
+    """返回下一个签到时点的绝对时刻；避免秒数往返换算造成的 1 秒漂移。
+
+    cfg 传入时读 checkin_time（可配置），否则用 SCHEDULE 默认值。
+    """
     now = datetime.datetime.now()
-    for hour, minute in SCHEDULE:
+    schedule = _schedule_from_cfg(cfg)
+    for hour, minute in schedule:
         target = now.replace(hour=hour, minute=minute,
                              second=0, microsecond=0)
         if target > now:
             return target
-    hour, minute = SCHEDULE[0]
+    hour, minute = schedule[0]
     return (now + datetime.timedelta(days=1)).replace(
         hour=hour, minute=minute, second=0, microsecond=0)
+
+
+def _activity_bounds(cfg):
+    """当日巡检窗口 (threshold, window_end)；时间非法回落 16:00。"""
+    parsed = _parse_hhmm((cfg or {}).get("activity_check_time")) or (16, 0)
+    now = datetime.datetime.now()
+    threshold = now.replace(hour=parsed[0], minute=parsed[1],
+                            second=0, microsecond=0)
+    return threshold, threshold + datetime.timedelta(
+        hours=ACTIVITY_RETRY_WINDOW_H)
+
+
+def _activity_due(cfg):
+    """活跃度巡检机会点：阈值 <= now < 阈值+2h 且当日未检测完成。
+
+    窗口上界与有限重试共用一个常量（ACTIVITY_RETRY_WINDOW_H）——过点
+    （如 20:00 开机）不补检，与「当日未运行则不检」边界一致。
+    """
+    if _ACTIVITY_CHECKED_DATE == datetime.date.today().isoformat():
+        return False
+    threshold, end = _activity_bounds(cfg)
+    now = datetime.datetime.now()
+    return threshold <= now < end
+
+
+def _activity_tick(cfg):
+    """一次巡检机会点：有限重试计数 + 双重触顶停止 + 凭证注入。
+
+    check_activity 内部置当日标记/归零计数；这里只在失败时 +1，并在
+    次数或时间窗口触顶时记 abandoned、置标记（当日不再检）。
+    """
+    global _ACTIVITY_RETRY_COUNT, _ACTIVITY_CHECKED_DATE, _ACTIVITY_LAST_DATE
+    today = datetime.date.today().isoformat()
+    # 跨日先归零（必须在触顶判断之前）：否则前一日触顶留下的 count=MAX
+    # 会让次日 tick 直接撞上限、整天无法检测。
+    if _ACTIVITY_LAST_DATE != today:
+        _ACTIVITY_RETRY_COUNT = 0
+        _ACTIVITY_LAST_DATE = today
+    if _ACTIVITY_CHECKED_DATE == today:
+        return
+    threshold, end = _activity_bounds(cfg)
+    now = datetime.datetime.now()
+    if now >= end:
+        if _ACTIVITY_RETRY_COUNT > 0:
+            log("activity check abandoned (retry window 2h elapsed)")
+            _ACTIVITY_CHECKED_DATE = today
+        return
+    if _ACTIVITY_RETRY_COUNT >= _ACTIVITY_RETRY_MAX:
+        log("activity check abandoned (retry limit: %d/%dh)"
+            % (_ACTIVITY_RETRY_MAX, ACTIVITY_RETRY_WINDOW_H))
+        _ACTIVITY_CHECKED_DATE = today
+        return
+    if not _activity_due(cfg):
+        return
+    try:
+        identity = wbcredential.get_identity()
+    except Exception as e:
+        log("activity check identity ERROR %s: %s" % (type(e).__name__, e))
+        _ACTIVITY_RETRY_COUNT += 1
+        return
+    if not check_activity(cfg, identity):
+        _ACTIVITY_RETRY_COUNT += 1
 
 
 def _retry_network(cfg):
@@ -428,7 +662,7 @@ def _retry_network(cfg):
     """
     for attempt in range(1, RETRY_MAX + 1):
         wait = 10 * 60 * attempt
-        nxt = next_run_at()
+        nxt = next_run_at(cfg)  # 复审补：让位判断基于可配置签到时点
         if (datetime.datetime.now()
                 + datetime.timedelta(seconds=wait)) >= nxt:
             log("retry aborted: next schedule %s within wait window"
@@ -479,18 +713,33 @@ def _run(trigger):
         log("%s trigger ERROR %s: %s" % (trigger, type(e).__name__, e))
 
 
+def _read_config():
+    """从磁盘重读 config（分段唤醒每轮调用，使 GUI 改时间即时生效）。"""
+    with open(CONFIG_FILE, "r", encoding="utf-8-sig") as f:
+        return json.load(f)
+
+
 def main():
     log("daemon started")
     _run("startup")
     while True:
-        target = next_run_at()
+        cfg = _read_config()
+        target = next_run_at(cfg)
         log("next run at " + target.strftime("%Y-%m-%d %H:%M:%S"))
         while True:
             remaining = (target - datetime.datetime.now()).total_seconds()
             if remaining <= 0:
                 break
-            time.sleep(min(remaining, 6 * 3600))
+            time.sleep(min(remaining, SLEEP_SLICE_S))
+            # 每次唤醒重读 config：签到时间变更即重算 target（≤60s 生效）
+            new_cfg = _read_config()
+            if _schedule_from_cfg(new_cfg) != _schedule_from_cfg(cfg):
+                cfg = new_cfg
+                break
+            cfg = new_cfg
+            _activity_tick(cfg)  # 巡检机会点判定（窗口内才检测）
         _run("schedule")
+        _activity_tick(_read_config())  # 签到后判一次（启动/对点位补检）
 
 
 if __name__ == "__main__":

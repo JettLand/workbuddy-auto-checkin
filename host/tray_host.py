@@ -2,6 +2,7 @@ import base64
 import ctypes
 import ctypes.wintypes as w
 import datetime
+import json
 import os
 import runpy
 import sys
@@ -153,6 +154,10 @@ GUI_BTN_PREV = 2002   # ↑ 向上查找
 GUI_BTN_CLOSE = 2003  # × 关闭检索栏
 GUI_EDIT_SEARCH = 2004
 GUI_ACCEL_FIND = 2005  # Ctrl+F 加速键命令 ID
+# 设置页（第三页）控件 ID——避开检索浮层 2001~2005
+GUI_EDIT_CHECKIN_TIME = 2006   # 签到时间输入框
+GUI_EDIT_ACTIVITY_TIME = 2007  # 活跃度巡检时间输入框
+GUI_BTN_SAVE = 2008            # 确认保存按钮
 FVIRTKEY = 0x01
 FCONTROL = 0x08
 GUI_SEARCH_BAR_H = 32  # 检索浮层行高（唤出时日志区让位此高度）
@@ -208,6 +213,7 @@ WM_TASKBAR_CREATED = U.RegisterWindowMessageW("TaskbarCreated")
 
 _state = {"nid": None, "gui": None, "tab": None,
           "edit_cur": None, "edit_hist": None,
+          "edit_checkin": None, "edit_activity": None, "btn_save": None,
           "search": None, "btn_next": None, "btn_prev": None,
           "btn_close": None, "hint": None, "hint_popup": None,
           "hfont_tab": None, "search_prev": None,
@@ -280,24 +286,29 @@ def _scroll_end(edit):
 
 
 def _tab_sel():
-    """当前选中页索引：控件无选中（-1）等异常一律按第 0 页「当前信息」。"""
+    """当前选中页索引（0 当前 / 1 历史 / 2 设置）：无选中等异常按第 0 页。"""
     sel = U.SendMessageW(_state["tab"], TCM_GETCURSEL, 0, 0)
-    return 1 if sel == 1 else 0
+    return sel if sel in (0, 1, 2) else 0
 
 
 def _visible_edit():
-    """当前选中页对应的 EDIT 控件。"""
-    return _state["edit_cur"] if _tab_sel() == 0 else _state["edit_hist"]
+    """当前选中页对应的日志 EDIT（设置页无日志 EDIT，返回 None）。"""
+    idx = _tab_sel()
+    if idx == 0:
+        return _state["edit_cur"]
+    if idx == 1:
+        return _state["edit_hist"]
+    return None  # idx==2 设置页
 
 
 def _mirror_key(idx):
-    """页索引 → 镜像文本键（cur_text/hist_text）。"""
-    return "cur_text" if idx == 0 else "hist_text"
+    """页索引 → 镜像文本键（cur_text/hist_text）；设置页 None。"""
+    return "cur_text" if idx == 0 else ("hist_text" if idx == 1 else None)
 
 
 def _dirty_key(idx):
-    """页索引 → 脏标记键。隐藏页不写控件只标脏，显示时统一重设。"""
-    return "dirty_cur" if idx == 0 else "dirty_hist"
+    """页索引 → 脏标记键；设置页 None（不参与日志脏页机制）。"""
+    return "dirty_cur" if idx == 0 else ("dirty_hist" if idx == 1 else None)
 
 
 def _edit_reset(edit, txt, idx):
@@ -507,13 +518,19 @@ def _refresh_log():
 
 
 def _show_tab():
-    """按 Tab 控件选中态切换两页可见性；脏页（隐藏期间积累的增量）
-    显示前全量重设，再把可见页滚到末尾。"""
+    """按 Tab 选中态切换三页可见性；日志两页脏页机制不变，设置页切换时
+    从 config 重新载入输入值（不覆盖用户输入——仅切页时读盘填充）。"""
     idx = _tab_sel()
     if _state["edit_cur"]:
         U.ShowWindow(_state["edit_cur"], SW_SHOW if idx == 0 else SW_HIDE)
     if _state["edit_hist"]:
         U.ShowWindow(_state["edit_hist"], SW_SHOW if idx == 1 else SW_HIDE)
+    for k in ("edit_checkin", "edit_activity", "btn_save"):
+        if _state.get(k):
+            U.ShowWindow(_state[k], SW_SHOW if idx == 2 else SW_HIDE)
+    if idx == 2:
+        _settings_load()
+        return
     e = _state["edit_cur"] if idx == 0 else _state["edit_hist"]
     if not e:
         return
@@ -569,6 +586,19 @@ def _layout():
         if e:
             U.MoveWindow(e, r.left, r.top + bar_h, r.right - r.left,
                          r.bottom - r.top - bar_h, True)
+    # 设置页控件布局（idx==2 才显示，其余页隐藏不占位）：
+    # 两行输入框 + 「确认保存」按钮，纵向排布在内容区上部。
+    if _state.get("edit_checkin") and _state.get("edit_activity"):
+        lx = r.left + m * 2
+        ly = r.top + m * 2 + bar_h
+        iw = min(220, (r.right - r.left) // 2)
+        ih = 26
+        U.MoveWindow(_state["edit_checkin"], lx, ly, iw, ih, True)
+        U.MoveWindow(_state["edit_activity"], lx, ly + ih + m * 3,
+                     iw, ih, True)
+        if _state.get("btn_save"):
+            U.MoveWindow(_state["btn_save"], lx, ly + 2 * (ih + m * 3),
+                         iw, ih, True)
 
 
 def _restore():
@@ -847,6 +877,72 @@ def _hint_show_impl(text):
     _state["miss_at"] = time.monotonic()
 
 
+def _config_path():
+    """设置页读写的 config.json：与 payload 同目录（程序同目录）。"""
+    return os.environ.get("WB_CHECKIN_CONFIG") or os.path.join(
+        _base(), "config.json")
+
+
+def _settings_load():
+    """读 config 的签到/巡检时间填设置页输入框；缺字段回落默认值。
+
+    仅在切到设置页时调用——不覆盖用户输入（输入/失焦/切页均不写盘，
+    只有点「确认保存」才落盘）。
+    """
+    try:
+        with open(_config_path(), "r", encoding="utf-8-sig") as f:
+            cfg = json.load(f)
+        ct = cfg.get("checkin_time") or "00:05"
+        at = cfg.get("activity_check_time") or "16:00"
+    except (OSError, ValueError) as e:
+        _host_log("settings load failed: %s" % e)
+        ct, at = "00:05", "16:00"
+    for h, val in (("edit_checkin", ct), ("edit_activity", at)):
+        if _state.get(h):
+            U.SetWindowTextW(_state[h], val)
+
+
+def _settings_save():
+    """「确认保存」按钮唯一写盘入口：校验 HH:MM → 原子写回两个时间键。
+
+    非法值置顶提示且不写盘（保留输入供修改）；合法值写回后提示生效延迟。
+    """
+    vals = {}
+    for key, h in (("checkin_time", "edit_checkin"),
+                   ("activity_check_time", "edit_activity")):
+        if not _state.get(h):
+            return
+        buf = ctypes.create_unicode_buffer(64)
+        U.SendMessageW(_state[h], WM_GETTEXT, 64, ctypes.addressof(buf))
+        text = buf.value.strip()
+        parts = text.split(":")
+        valid = False
+        if len(parts) == 2:
+            try:
+                hh, mm = int(parts[0]), int(parts[1])
+                valid = 0 <= hh <= 23 and 0 <= mm <= 59
+            except ValueError:
+                valid = False
+        if not valid:
+            _hint_show("时间格式无效：请输入 HH:MM（00:00–23:59），未保存")
+            _host_log("settings save rejected: %s=%r" % (key, text))
+            return
+        vals[key] = "%02d:%02d" % (hh, mm)
+    try:
+        with open(_config_path(), "r", encoding="utf-8-sig") as f:
+            cfg = json.load(f)
+        cfg.update(vals)
+        tmp = _config_path() + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(cfg, f, ensure_ascii=False, indent=2)
+        os.replace(tmp, _config_path())
+        _host_log("settings saved: %s" % vals)
+        _hint_show("设置已保存，将于下一个唤醒周期生效（≤60 秒）")
+    except (OSError, ValueError) as e:
+        _host_log("settings save failed: %s" % e)
+        _hint_show("设置保存失败，请检查日志")
+
+
 def _hint_expire():
     if _state["miss_at"] and time.monotonic() - _state["miss_at"] >= 2.0:
         _state["miss_at"] = 0.0
@@ -1011,8 +1107,11 @@ def _main_proc(hwnd, msg, wp, lp):
             _find_prev()
         elif cid == GUI_BTN_CLOSE and code == BN_CLICKED:
             _search_hide()
-        elif cid == GUI_ACCEL_FIND:  # Ctrl+F 唤出检索浮层
-            _search_show()
+        elif cid == GUI_BTN_SAVE and code == BN_CLICKED:
+            _settings_save()  # 唯一写盘入口：仅此按钮触发
+        elif cid == GUI_ACCEL_FIND:  # Ctrl+F 唤出检索浮层（设置页屏蔽）
+            if _tab_sel() != 2:
+                _search_show()
         return 0
     if msg == WM_NOTIFY:
         try:
@@ -1102,13 +1201,29 @@ def _create_gui(inst, hicon):
     # 标签页插入：显式递增索引（曾两次插 index=0 致默认选中错位）；
     # TCITEMW 必须与 commctrl.h 原型一致（lpReserved 为 UINT，x64 共
     # 40 字节、pszText@16）——此前误声明为 LPARAM 致结构错位、文本恒空。
-    for idx, name in enumerate(("当前信息", "历史信息")):
+    for idx, name in enumerate(("当前信息", "历史信息", "设置")):
         buf = ctypes.create_unicode_buffer(name)
         item = TCITEMW()
         item.mask = 1  # TCIF_TEXT
         item.pszText = ctypes.cast(buf, w.LPWSTR)
         item.cchTextMax = len(name) + 1
         U.SendMessageW(tab, TCM_INSERTITEMW, idx, ctypes.addressof(item))
+    # 设置页（第三页）控件：两个可编辑时间输入框 + 「确认保存」按钮。
+    # 与日志 EDIT 一样不加 WS_CLIPSIBLINGS（本窗口 z 序反常，见上方注释）。
+    edit_checkin = U.CreateWindowExW(WS_EX_CLIENTEDGE, "EDIT", None,
+                                     WS_CHILD | ES_AUTOHSCROLL,
+                                     0, 0, 0, 0, gui,
+                                     GUI_EDIT_CHECKIN_TIME, inst, None)
+    edit_activity = U.CreateWindowExW(WS_EX_CLIENTEDGE, "EDIT", None,
+                                      WS_CHILD | ES_AUTOHSCROLL,
+                                      0, 0, 0, 0, gui,
+                                      GUI_EDIT_ACTIVITY_TIME, inst, None)
+    btn_save = U.CreateWindowExW(0, "BUTTON", "确认保存",
+                                 WS_CHILD,
+                                 0, 0, 0, 0, gui, GUI_BTN_SAVE, inst, None)
+    _state["edit_checkin"] = edit_checkin
+    _state["edit_activity"] = edit_activity
+    _state["btn_save"] = btn_save
     # 检索浮层（记事本样式，默认隐藏不占空间）：Ctrl+F 唤出、Esc/× 关闭、
     # ↓/↑ 上下查找、回车即向下查找（回车/Esc 经子类化处理）
     search = U.CreateWindowExW(WS_EX_CLIENTEDGE, "EDIT", None,
@@ -1155,8 +1270,10 @@ def _create_gui(inst, hicon):
                               DEFAULT_CHARSET, 0, 0, 0, 0, GUI_TAB_FONT_FACE)
     U.SendMessageW(tab, WM_SETFONT, hfont_tab, 1)
     U.SendMessageW(search, WM_SETFONT, hfont_tab, 1)
-    for b in (btn_next, btn_prev, btn_close):
+    for b in (btn_next, btn_prev, btn_close, btn_save):
         U.SendMessageW(b, WM_SETFONT, hfont_tab, 1)
+    for e in (edit_checkin, edit_activity):
+        U.SendMessageW(e, WM_SETFONT, hfont_tab, 1)
     U.SendMessageW(hint, WM_SETFONT, hfont_tab, 1)
     _state["hfont_tab"] = hfont_tab  # 提示气泡测量文本宽度用
     # 搜索框子类化：回车即时查找。旧窗口过程句柄存 _state，
@@ -1170,7 +1287,7 @@ def _create_gui(inst, hicon):
     # 插入后读回自证：宿主日志记录返回值与控件实际持有的标签文本，
     # 供真机环境闭环（历史空标签根因＝结构体错位，非环境因素）。
     got = []
-    for i in range(2):
+    for i in range(3):
         rb = ctypes.create_unicode_buffer(64)
         gi = TCITEMW()
         gi.mask = 1
