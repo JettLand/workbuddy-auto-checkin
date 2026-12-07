@@ -360,16 +360,19 @@ def run_once(cfg, identity):
 
 
 def verify_checkin(cfg, identity):
-    """复核签到活动日历：今日是否真实入账。
+    """复核今日签到是否真实到账。
 
     客户端升级后服务端按设备令牌"当场受理、事后判定"，直发返回 200
-    不代表入日历（21/22 缺卡成因）。缺卡间隔重试一次再判定，宁可迟报
+    不代表到账（21/22 缺卡成因）。缺卡间隔重试一次再判定，宁可迟报
     不漏报；checkin-status 为假状态，仅 activity-status 可作真源。
-    identity 由 _run 注入，与签到同一次凭证，避免重复取凭证漂移。
+
+    checkin_dates 字段实测恒返回 null，原「今日在日期列表」判据长期
+    失效；改用 today_checked_in + today_credit 双条件确认（真状态才带
+    今日积分，假状态全 0）。identity 由 _run 注入，与签到同一次凭证，
+    避免重复取凭证漂移。
     """
     token, uid, domain = identity
     base = (cfg.get("api_base") or "").rstrip("/")
-    today = datetime.date.today().isoformat()
     for attempt in (1, 2):
         for path in cfg.get("checkin_status_paths") or []:
             code, text = post(base + path, token, uid, domain,
@@ -378,7 +381,7 @@ def verify_checkin(cfg, identity):
                 continue
             data = _resp_data(text)
             if (data.get("today_checked_in") is True
-                    or today in (data.get("checkin_dates") or [])):
+                    and (data.get("today_credit") or 0) > 0):
                 return True
         if attempt == 1:
             time.sleep(8)

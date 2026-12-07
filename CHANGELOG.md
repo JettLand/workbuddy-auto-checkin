@@ -4,6 +4,15 @@
 
 ---
 
+## [3.8.1] — 2026-12-07
+
+**复核判据修复：移除恒失效的 checkin_dates 判据**
+
+- **立项**：阁主反馈官方「12 月活跃地图」6 号未打卡、连续登录 0 天。取证两条结论：①签到积分（`/billing/meter/daily-checkin`）6 号 200、credit +100、streak 66→67、total_credits 6700，权益到账无争议；②活跃地图是网页端另一套体系（页面明示「完成一次对话才能被记录」，深浅=当天积分消耗量），判定依据是用户对话行为，程序无法触发——**活跃地图白色不代表签到失败**，与自动签到程序无关。
+- **改动**：`payload.verify_checkin()` 原判据 `today_checked_in is True or today in checkin_dates` 中 `checkin_dates` 实测恒返回 `null`，该分支是死代码；改为 `today_checked_in is True and today_credit > 0` 双信号确认（真状态带今日积分、假状态 checkin-status 全 0），更严且消除单一信号依赖。
+- **验证**：`py_compile` OK；真实服务端端到端 `verify_checkin -> True` 且首次命中不触发 8s 重试；5 组边界单测（真状态/假状态/已签零积分/未签有积分/字段缺失）全 OK。
+- 外置 `.py` 改动免重打包；旧实例需重启加载。
+
 ## [3.8.0] — 2026-11-27
 
 **GUI「当前信息」页启动空白起步 + 本轮日志流式追加**
