@@ -24,6 +24,7 @@
   },
   "checkin_time": "00:05",
   "activity_check_time": "16:00",
+  "host_verbose": false,
   "activity_paths": [
     "/activity/growth/heatmap"
   ]

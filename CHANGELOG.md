@@ -12,6 +12,20 @@
 
 ---
 
+## [3.15.0] — 2026-12-08
+
+**日志明确定位与诊断增强（纯观测层，不改业务判据）**
+
+- **daemon 来源前缀**：`payload.log()` 加 `[tag]`，按正文关键词集中映射为 `[checkin]`／`[redeem]`／`[activity]`／`[cred]`／`[sched]`（其余 `[misc]`）；前缀在时间戳之后，不改变 `LOG_MARKER` 子串匹配与日志裁剪的 `line[:10]` 日期解析。`alert` 归 `[sched]`。
+- **机会点决策日志**：`growth.py` 新增 `_note(tag, state, detail)`，按 `(tag, state)` 当日去重；四个 tick 在窗口未到／过点跳过分支记 `waiting/skipped (window …, now=…)`，每天每任务至多数条不刷屏——解决此前「日志中 redeem/activity 零命中，无法区分没跑与跑了没记」的诊断盲点。
+- **完整响应原文**：签到 POST 日志去掉 `text[:160]` 截断；连登兑换成功追加 `redeem … RAW:` 完整响应，一次真实兑换即可实证 `credit_granted` 等到账字段名（此前仅为代码取值、响应未实证）。
+- **host 流水降噪**：新增 `config.host_verbose`（默认 `false`），14 处 GUI 流水（`layout`／`tray cb`／`menu items`／`find-*`／`balloon title` 等）改走 `_host_dbg`，仅开关为真时落盘；`host ready`／设置保存／托盘重建／单实例／异常等诊断行不受影响。`_settings_save` 的 `cfg.update(vals)` 保留该键。
+- **设置页流水开关**：第三页新增「记录 GUI 流水日志（排障用）」勾选框，与两个时间输入共用「确认保存」写盘入口；切页时按 `config.host_verbose` 回填勾选态，保存时同步刷新缓存——**运行时即时生效，无需重启**。勾选框点击本身不写盘。
+- **文档**：README「日志与排障」重写两份日志职责定位、五个 tag 含义、机会点日志读法与 `host_verbose` 用法，排障表补「今天兑换／巡检没跑」入口；速查表保持工具型单一真源不动。
+- **验证**：四脚本编译绿；去重探针、marker 兼容、549 行前缀覆盖、降噪开关、响应原文、冻结 exe 副本实跑逐项核对。
+
+---
+
 ## [3.14.0] — 2026-12-08
 
 **日志自动裁剪（30 自然日）+ logutil 单一底座收敛**

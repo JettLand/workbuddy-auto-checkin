@@ -165,6 +165,11 @@ GUI_EDIT_ACTIVITY_TIME = 2007  # 活跃度巡检时间输入框
 GUI_BTN_SAVE = 2008            # 确认保存按钮
 GUI_LBL_CHECKIN_TIME = 2009    # 签到时间文字标签
 GUI_LBL_ACTIVITY_TIME = 2010   # 巡检时间文字标签
+GUI_CHK_VERBOSE = 2011         # GUI 流水日志开关勾选框
+BS_AUTOCHECKBOX = 0x3
+BM_GETCHECK = 0xF0
+BM_SETCHECK = 0xF1
+BST_CHECKED = 1
 FVIRTKEY = 0x01
 FCONTROL = 0x08
 GUI_SEARCH_BAR_H = 32  # 检索浮层行高（唤出时日志区让位此高度）
@@ -221,7 +226,7 @@ WM_TASKBAR_CREATED = U.RegisterWindowMessageW("TaskbarCreated")
 _state = {"nid": None, "gui": None, "tab": None,
           "edit_cur": None, "edit_hist": None,
           "edit_checkin": None, "edit_activity": None, "btn_save": None,
-          "lbl_checkin": None, "lbl_activity": None,
+          "lbl_checkin": None, "lbl_activity": None, "chk_verbose": None,
           "search": None, "btn_next": None, "btn_prev": None,
           "btn_close": None, "hint": None, "hint_popup": None,
           "hfont_tab": None, "search_prev": None,
@@ -243,6 +248,27 @@ def _host_log(msg):
         logutil.append("host", msg)
     except Exception:
         pass
+
+
+_HOST_VERBOSE = None  # 首次调用读一次后缓存；设置页「确认保存」时同步刷新（即时生效）
+
+
+def _host_verbose():
+    """config.host_verbose 决定是否输出 GUI 流水日志；读失败回落关闭。"""
+    global _HOST_VERBOSE
+    if _HOST_VERBOSE is None:
+        try:
+            with open(_config_path(), "r", encoding="utf-8-sig") as f:
+                _HOST_VERBOSE = bool(json.load(f).get("host_verbose"))
+        except (OSError, ValueError):
+            _HOST_VERBOSE = False
+    return _HOST_VERBOSE
+
+
+def _host_dbg(msg):
+    """GUI 流水日志（默认关）：仅 config.host_verbose=true 时落盘。"""
+    if _host_verbose():
+        _host_log(msg)
 
 
 def _crlf(s):
@@ -503,7 +529,7 @@ def _refresh_log():
         _edit_reset(_state["edit_cur"], _state["cur_text"], 0)
         _edit_reset(_state["edit_hist"], _state["hist_text"], 1)
         # 首载自证：两页字符数与读取位置——空白屏回归时判定文本是否载入
-        _host_log("first load cur=%d hist=%d pos=%s"
+        _host_dbg("first load cur=%d hist=%d pos=%s"
                   % (len(_state["cur_text"]), len(_state["hist_text"]),
                      _state["log_pos"]))
         # 首载即快：payload 线程此时尚未写日志，慢周期首轮 tick 会错过整批
@@ -530,7 +556,7 @@ def _show_tab():
     if _state["edit_hist"]:
         U.ShowWindow(_state["edit_hist"], SW_SHOW if idx == 1 else SW_HIDE)
     for k in ("edit_checkin", "edit_activity", "btn_save",
-              "lbl_checkin", "lbl_activity"):
+              "lbl_checkin", "lbl_activity", "chk_verbose"):
         if _state.get(k):
             U.ShowWindow(_state[k], SW_SHOW if idx == 2 else SW_HIDE)
     if idx == 2:
@@ -568,7 +594,7 @@ def _layout():
     if not _state.get("layout_logged"):
         _state["layout_logged"] = True
         # 首次布局自证：空白屏回归时区分「几何异常」与「文本未载入」
-        _host_log("layout cw=%d ch=%d r=(%d,%d,%d,%d)"
+        _host_dbg("layout cw=%d ch=%d r=(%d,%d,%d,%d)"
                   % (cw, ch, r.left, r.top, r.right, r.bottom))
     if _state["search_open"]:
         bar_h = GUI_SEARCH_BAR_H
@@ -601,8 +627,9 @@ def _layout():
         group_w = lw + gap + iw
         gx = r.left + (cw2 - group_w) // 2  # 每组水平居中起点
         row_step = ih + m * 5               # 两行纵向间距
+        chk_w = 240                         # 勾选框宽（雅黑下该标签文字约 208px＋方框与间距）
         btn_gap = m * 8                     # 按钮与最后一行的间距（下置）
-        block_h = row_step + ih + btn_gap + ih
+        block_h = row_step * 2 + ih + btn_gap + ih
         y0 = r.top + max(m * 2, (ch2 - block_h) // 2) + bar_h
         for lbl, edt, ry in (
                 ("lbl_checkin", "edit_checkin", y0),
@@ -610,11 +637,14 @@ def _layout():
             if _state.get(lbl):
                 U.MoveWindow(_state[lbl], gx, ry, lw, ih, True)
             U.MoveWindow(_state[edt], gx + lw + gap, ry, iw, ih, True)
+        if _state.get("chk_verbose"):
+            U.MoveWindow(_state["chk_verbose"], gx,
+                         y0 + row_step * 2, chk_w, ih, True)
         if _state.get("btn_save"):
             bw = 120
             bx = r.left + (cw2 - bw) // 2
             U.MoveWindow(_state["btn_save"], bx,
-                         y0 + row_step + ih + btn_gap, bw, ih, True)
+                         y0 + row_step * 2 + ih + btn_gap, bw, ih, True)
 
 
 def _restore():
@@ -629,7 +659,7 @@ def _hide():
     g = _state["gui"]
     if g:
         U.ShowWindow(g, SW_HIDE)
-        _host_log("window hidden")
+        _host_dbg("window hidden")
 
 
 def _bubble(title, text, warn):
@@ -652,12 +682,12 @@ def _notify(title, text):
     避免新消息处理与回调异常风险（WNDPROC 异常吞没教训）。
     """
     _bubble(title, text, True)
-    _host_log("balloon title=%s text=%s" % (title[:20], text[:40]))
+    _host_dbg("balloon title=%s text=%s" % (title[:20], text[:40]))
     try:
         U.MessageBoxW(None, text[:1024], title[:63],
                       MB_ICONWARNING | MB_SYSTEMMODAL | MB_TOPMOST
                       | MB_SETFOREGROUND)
-        _host_log("alert box dismissed")
+        _host_dbg("alert box dismissed")
     except Exception as e:
         _host_log("alert box failed: %r" % (e,))
 
@@ -776,7 +806,7 @@ def _menu(hwnd):
                            pt.x, pt.y, 0, hwnd, None)
     U.PostMessageW(hwnd, WM_NULL, 0, 0)
     U.DestroyMenu(m)
-    _host_log("menu items=%s cmd=%s fg=%s err=%s"
+    _host_dbg("menu items=%s cmd=%s fg=%s err=%s"
               % (items, cmd, fg, ctypes.get_last_error()))
     if cmd == 1:
         _restore()
@@ -818,14 +848,14 @@ def _proc(hwnd, msg, wp, lp):
     if msg == CB_MSG:
         code = lp & 0xFFFF
         if code in (WM_RBUTTONUP, WM_CONTEXTMENU, WM_LBUTTONDBLCLK):
-            _host_log("tray cb=0x%X" % code)
+            _host_dbg("tray cb=0x%X" % code)
         if code in (WM_RBUTTONUP, WM_CONTEXTMENU):
             U.PostMessageW(hwnd, APP_MENU, 0, 0)
         elif code == WM_LBUTTONDBLCLK:
             _restore()
         return 0
     if msg in (WM_RBUTTONUP, WM_CONTEXTMENU):
-        _host_log("tray direct=0x%X" % msg)
+        _host_dbg("tray direct=0x%X" % msg)
         U.PostMessageW(hwnd, APP_MENU, 0, 0)
         return 0
     if msg == WM_LBUTTONDBLCLK:
@@ -913,18 +943,21 @@ def _settings_load():
             cfg = json.load(f)
         ct = cfg.get("checkin_time") or "00:05"
         at = cfg.get("activity_check_time") or "16:00"
+        verbose = bool(cfg.get("host_verbose"))
     except (OSError, ValueError) as e:
         _host_log("settings load failed: %s" % e)
-        ct, at = "00:05", "16:00"
+        ct, at, verbose = "00:05", "16:00", False
     for h, val in (("edit_checkin", ct), ("edit_activity", at)):
         if _state.get(h):
             U.SetWindowTextW(_state[h], val)
+    if _state.get("chk_verbose"):
+        U.SendMessageW(_state["chk_verbose"], BM_SETCHECK,
+                       BST_CHECKED if verbose else 0, 0)
 
 
 def _settings_save():
-    """「确认保存」按钮唯一写盘入口：校验 HH:MM → 原子写回两个时间键。
-
-    非法值置顶提示且不写盘（保留输入供修改）；合法值写回后提示生效延迟。
+    """「确认保存」按钮唯一写盘入口：校验 HH:MM → 原子写回两个时间键
+    与 GUI 流水开关；非法时间置顶提示且不写盘（保留输入供修改）。
     """
     vals = {}
     for key, h in (("checkin_time", "edit_checkin"),
@@ -947,6 +980,9 @@ def _settings_save():
             _host_log("settings save rejected: %s=%r" % (key, text))
             return
         vals[key] = "%02d:%02d" % (hh, mm)
+    if _state.get("chk_verbose"):
+        got = U.SendMessageW(_state["chk_verbose"], BM_GETCHECK, 0, 0)
+        vals["host_verbose"] = bool(got == BST_CHECKED)
     try:
         with open(_config_path(), "r", encoding="utf-8-sig") as f:
             cfg = json.load(f)
@@ -955,8 +991,14 @@ def _settings_save():
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(cfg, f, ensure_ascii=False, indent=2)
         os.replace(tmp, _config_path())
+        # 运行时即时生效：同步刷新日志开关缓存，避免"点了保存却没变化"
+        if "host_verbose" in vals:
+            global _HOST_VERBOSE
+            _HOST_VERBOSE = vals["host_verbose"]
         _host_log("settings saved: %s" % vals)
-        _hint_show("设置已保存，将于下一个唤醒周期生效（≤60 秒）")
+        # 开关打开后，本行及后续流水立即落盘；关闭时本行也不再出现
+        _host_dbg("settings applied: host_verbose=%s" % _host_verbose())
+        _hint_show("设置已保存；时间于下一个唤醒周期生效（≤60 秒），日志开关即时生效")
     except (OSError, ValueError) as e:
         _host_log("settings save failed: %s" % e)
         _hint_show("设置保存失败，请检查日志")
@@ -997,7 +1039,7 @@ def _search_show():
         U.MapWindowPoints(h, _state["gui"], ctypes.byref(pt), 1)
         geo.append((k, (pt.x, pt.y, rc.right - rc.left,
                         rc.bottom - rc.top)))
-    _host_log("search shown geo(x,y,w,h)=%s vis=%s"
+    _host_dbg("search shown geo(x,y,w,h)=%s vis=%s"
               % (geo, [bool(U.IsWindowVisible(_state[k]))
                        for k in ("search", "btn_next", "btn_prev",
                                  "btn_close", "hint_popup")]))
@@ -1016,7 +1058,7 @@ def _search_hide():
     if e:
         U.SetFocus(e)
         _scroll_end(e)
-    _host_log("search hidden")
+    _host_dbg("search hidden")
 
 
 def _search_text():
@@ -1051,7 +1093,7 @@ def _find(direction):
     edit = _visible_edit()
     needle = _search_text()
     if direction > 0:
-        _host_log("find-next enter edit=%r needle=%r"
+        _host_dbg("find-next enter edit=%r needle=%r"
                   % (edit, needle[:20]))
     if not edit or not needle:
         return
@@ -1075,14 +1117,14 @@ def _find(direction):
             hit = hay.rfind(ned)  # 回绕：从末尾再找一次
     if hit == -1:
         _hint_show("未找到")
-        _host_log("%s q=%r miss" % (tag, needle[:20]))
+        _host_dbg("%s q=%r miss" % (tag, needle[:20]))
         return
     _state["miss_at"] = 0.0
     if _state["hint"]:
         U.SetWindowTextW(_state["hint"], "")
     U.SendMessageW(edit, EM_SETSEL, hit, hit + len(ned))
     _scroll_caret(edit)
-    _host_log("%s q=%r hit=%d from=%d len=%d"
+    _host_dbg("%s q=%r hit=%d from=%d len=%d"
               % (tag, needle[:20], hit, pos.value, len(hay)))
 
 
@@ -1245,9 +1287,13 @@ def _create_gui(inst, hicon):
                                       WS_CHILD | ES_AUTOHSCROLL,
                                       0, 0, 0, 0, gui,
                                       GUI_EDIT_ACTIVITY_TIME, inst, None)
+    chk_verbose = U.CreateWindowExW(0, "BUTTON", "记录 GUI 流水日志（排障用）",
+                                    WS_CHILD | BS_AUTOCHECKBOX,
+                                    0, 0, 0, 0, gui, GUI_CHK_VERBOSE, inst, None)
     btn_save = U.CreateWindowExW(0, "BUTTON", "确认保存",
                                  WS_CHILD,
                                  0, 0, 0, 0, gui, GUI_BTN_SAVE, inst, None)
+    _state["chk_verbose"] = chk_verbose
     _state["lbl_checkin"] = lbl_checkin
     _state["lbl_activity"] = lbl_activity
     _state["edit_checkin"] = edit_checkin
@@ -1299,7 +1345,7 @@ def _create_gui(inst, hicon):
                               DEFAULT_CHARSET, 0, 0, 0, 0, GUI_TAB_FONT_FACE)
     U.SendMessageW(tab, WM_SETFONT, hfont_tab, 1)
     U.SendMessageW(search, WM_SETFONT, hfont_tab, 1)
-    for b in (btn_next, btn_prev, btn_close, btn_save):
+    for b in (btn_next, btn_prev, btn_close, btn_save, chk_verbose):
         U.SendMessageW(b, WM_SETFONT, hfont_tab, 1)
     for e in (edit_checkin, edit_activity):
         U.SendMessageW(e, WM_SETFONT, hfont_tab, 1)
@@ -1326,7 +1372,7 @@ def _create_gui(inst, hicon):
         gi.cchTextMax = 64
         rc = U.SendMessageW(tab, TCM_GETITEMW, i, ctypes.addressof(gi))
         got.append((rc, rb.value))
-    _host_log("tab labels: %r sizeof=%d"
+    _host_dbg("tab labels: %r sizeof=%d"
               % (got, ctypes.sizeof(TCITEMW)))
     _refresh_log()
     return gui

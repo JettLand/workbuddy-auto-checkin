@@ -35,6 +35,19 @@ _REDEEM_RECHECKED_DATE = None  # 复查已执行（当日不再复查）
 _REDEEM_LAST_DATE = None
 _REDEEM_LAST_ATTEMPT = None
 
+# 机会点决策日志：同 (tag, state) 当日只记一条，避免 60s 轮询刷屏。
+_TICK_NOTES = {}
+
+
+def _note(tag, state, detail):
+    """记一条机会点跳过/等待日志（按天按状态去重，跨日自动失效）。"""
+    today = datetime.date.today().isoformat()
+    key = (tag, state)
+    if _TICK_NOTES.get(key) == today:
+        return
+    _TICK_NOTES[key] = today
+    log("%s (%s)" % (state, detail), tag=tag)
+
 
 def _new_client_token():
     """生成标准 UUID4 字符串作兑换幂等 token，不依赖 uuid 模块。
@@ -165,6 +178,15 @@ def _activity_early_tick(cfg, probe=False):
     threshold, end = _redeem_bounds(cfg)
     now = datetime.datetime.now()
     if not (threshold <= now < end):
+        if now < threshold:
+            _note("early", "waiting",
+                  "window opens %s, now=%s" % (
+                      threshold.strftime("%H:%M"), now.strftime("%H:%M")))
+        else:
+            _note("early", "skipped",
+                  "window %s-%s elapsed, now=%s" % (
+                      threshold.strftime("%H:%M"), end.strftime("%H:%M"),
+                      now.strftime("%H:%M")))
         return False, False  # 未到时点或过点不补
     if _EARLY_FIRST_ZERO is not None and (
             now - _EARLY_FIRST_ZERO).total_seconds() < EARLY_RECHECK_MIN * 60:
@@ -244,6 +266,10 @@ def _activity_tick(cfg):
     threshold, end = _activity_bounds(cfg)
     now = datetime.datetime.now()
     if now >= end:
+        _note("activity", "skipped",
+              "window %s-%s elapsed, now=%s" % (
+                  threshold.strftime("%H:%M"), end.strftime("%H:%M"),
+                  now.strftime("%H:%M")))
         if _ACTIVITY_RETRY_COUNT > 0:
             log("activity check abandoned (retry window 2h elapsed)")
             _ACTIVITY_CHECKED_DATE = today
@@ -254,6 +280,10 @@ def _activity_tick(cfg):
         _ACTIVITY_CHECKED_DATE = today
         return
     if not _activity_due(cfg):
+        if now < threshold:
+            _note("activity", "waiting",
+                  "window opens %s, now=%s" % (
+                      threshold.strftime("%H:%M"), now.strftime("%H:%M")))
         return
     try:
         identity = wbcredential.get_identity()
@@ -356,6 +386,7 @@ def _redeem_attempt(identity, cfg):
                                 data.get("energy_granted"),
                                 data.get("cards_granted"),
                                 data.get("chances_granted")))
+                        log("redeem %s RAW: %s" % (tier, rtext))
                         any_success = True
                         continue
                 except Exception:
@@ -400,6 +431,10 @@ def _redeem_tick(cfg):
     threshold, end = _redeem_bounds(cfg)
     now = datetime.datetime.now()
     if now >= end:
+        _note("redeem", "skipped",
+              "window %s-%s elapsed, now=%s" % (
+                  threshold.strftime("%H:%M"), end.strftime("%H:%M"),
+                  now.strftime("%H:%M")))
         if _REDEEM_RETRY_COUNT > 0 and _REDEEM_PENDING_DATE != today:
             log("redeem abandoned (retry window elapsed)")
             _REDEEM_CHECKED_DATE = today
@@ -409,6 +444,10 @@ def _redeem_tick(cfg):
         _REDEEM_CHECKED_DATE = today
         return
     if not _redeem_due(cfg):
+        if now < threshold:
+            _note("redeem", "waiting",
+                  "window opens %s, now=%s" % (
+                      threshold.strftime("%H:%M"), now.strftime("%H:%M")))
         return
     _REDEEM_LAST_ATTEMPT = datetime.datetime.now()
     try:
@@ -443,6 +482,7 @@ def _redeem_recheck(cfg):
     if _REDEEM_PENDING_DATE != today:
         return
     if _ACTIVITY_ACTIVE_DATE != today:
+        _note("redeem", "waiting", "recheck: activity not confirmed today")
         return
     if _REDEEM_RECHECKED_DATE == today or _REDEEM_CHECKED_DATE == today:
         return

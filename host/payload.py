@@ -27,8 +27,38 @@ _EXPIRY_LOG_WARNED = False  # 登录令牌到期日志警告的进程内去重�
 # 连登奖励自动兑换（v3.10.0）：延迟窗口 + pending 不计数 + 有限重试
 
 
-def log(msg):
-    logutil.append("daemon", msg)
+# 日志来源前缀（有序，正文前缀匹配）：集中维护，调用点零改动。
+# 用前缀而非子串：alert 正文含 "(activity zero)" 也不误归 activity。
+_TAG_RULES = (
+    ("checkin", "checkin"), ("verify", "checkin"),
+    ("redeem", "redeem"), ("activity", "activity"),
+    ("turing", "cred"), ("device token", "cred"), ("identity", "cred"),
+    ("login token", "cred"), ("token", "cred"),
+    ("daemon started", "sched"),
+    ("next run", "sched"),
+)
+# 调度动态前缀（startup/schedule/probe-xxx trigger）不在行首，用子串兜底。
+# 仅这三个词，不含 activity 等业务词，故 alert(含activity) 仍稳定归 sched。
+_TAG_CONTAINS = (
+    (" trigger ", "sched"), ("retry ", "sched"), ("alert ", "sched"),
+)
+
+
+def _infer_tag(msg):
+    """按日志正文起始关键词推断来源标签；调度动态前缀用子串兜底；无命中 misc。"""
+    low = msg.lower()
+    for needle, tag in _TAG_RULES:
+        if low.startswith(needle):
+            return tag
+    for needle, tag in _TAG_CONTAINS:
+        if needle in low:
+            return tag
+    return "misc"
+
+
+def log(msg, tag=None):
+    """daemon 日志：时间戳之后加 [tag] 来源前缀（不换行首，兼容裁剪与 marker）。"""
+    logutil.append("daemon", "[%s] %s" % (tag or _infer_tag(msg), msg))
 
 
 def _alert(title, msg, tag):
@@ -402,7 +432,7 @@ def run_once(cfg, identity):
         return "token_invalid"
     for path in cfg.get("checkin_paths") or []:
         code, text = post(base + path, token, uid, domain, headers)
-        log("checkin %s -> %s %s" % (path, code, text[:160]))
+        log("checkin %s -> %s %s" % (path, code, text))
         if code == 200:
             _announce_success(text)
             return "ok"
