@@ -4,6 +4,22 @@
 
 ---
 
+## [3.13.0] — 2026-12-08
+
+**业务模块拆分 + 巡检复查兑换（仅 pending 且确认活跃）+ 连登语义改正**
+
+- **立项**：阁主逐条裁定——① 采纳「仅 pending 时复查」；② 活跃巡检归连登/巡检侧与兑换同模块；③ 底座由 payload 提供、不 import payload；④ 同进程拆文件（排除拆进程/IPC）；⑤ 框架便于后续新增模块；⑥ 业务规则纠正——签到仅领积分，连登需每日至少一次对话（自动任务也算），二者独立。`streak_days=68` 恒配 `is_streak_day=false` 可作旁证。
+- **改动**：
+  - `host/growth.py`（新增，459 行）：承接 `check_activity`/`_activity_*`/`_redeem_*`/`_new_client_token` 及全部巡检/兑换状态；新增 `_ACTIVITY_ACTIVE_DATE`（巡检判活跃的独立信号、`_ACTIVITY_CHECKED_DATE` 零活跃也置故不可复用）、`_REDEEM_PENDING_DATE`、`_REDEEM_RECHECKED_DATE` 三状态与 `_redeem_recheck()`。`_redeem_due` 加 pending 短路（防早上每 10min 重复 GET）；`_redeem_tick` 过点封死排除 pending（防 error→pending 后复查门被封）；`_redeem_tick` pending 分支改记独立标记、不再写 `_REDEEM_CHECKED_DATE`；locked 语义注释改正为「对话点亮驱动，与签到 streak_days 独立」。底座（log/get/post/_alert/_save_config/_resp_data/_parse_hhmm/SCHEDULE/托盘回调）由 payload 经 `runpy.run_path(init_globals=...)` 注入，不 import payload。
+  - `host/payload.py`（610 行）：删除已迁函数与状态，保留签到＋底座＋调度；新增 `_load_growth()` 一次性注入并取回四个 tick 函数进 `TICK_MODULES`；`main()` 两处硬编码 tick 调用改 `for tick in TICK_MODULES: tick(cfg)`（新增模块只需加一项）。
+  - `host/config.json`：`required_files` 增 `growth.py`。
+  - `README.md`：架构概览 3 份→4 份外置脚本、文件清单加 growth.py、连登兑换段改「对话点亮驱动 + 巡检复查」表述。
+- **验证**：`py_compile` 全绿；机检探针 7/7（pending+active 复查一次 / ZERO 不复查 / claimed 封死 / 同日不重查 / 跨日失效 / pending 时 `_redeem_due=False` / 过点 pending 不被 abandoned 封死）；静态扫描零模块变量遮蔽；growth import 集合零越界（`datetime/json` 在 HIDDEN、`os` 由 boot 导入、`wbcredential` 外置）；源码态启动与冻结 exe 副本实跑均写 `daemon started`、零 ModuleNotFoundError/NameError。
+- **架构**：外置 `.py` 免重打包，无需重打包 exe；旧实例需重启加载 growth.py。签名统一 `tick(cfg)` 便于扩展；源码态直跑（无 tray 注入）托盘回调为 None 自然 no-op。
+- **边界**：复查条件＝早上 pending 且当日 16:00 巡检判活跃且未复查过；无对话不查（查也无意义）；error 不重试；过点不补。
+
+---
+
 ## [3.12.1] — 2026-12-07
 
 **修复：冻结 exe 缺 `uuid` 模块导致 payload 线程启动即崩（当前信息页恒空）**

@@ -2,6 +2,7 @@
   "entry_script": "tray_host.py",
   "required_files": [
     "payload.py",
+    "growth.py",
     "wbcredential.py"
   ],
   "api_base": "https://copilot.tencent.com/v2",
