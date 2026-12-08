@@ -422,7 +422,8 @@ def _redeem_tick(cfg):
         # 令牌/网络错保留有限重试（这类请求有意义，非无意义轮询）
         _REDEEM_RETRY_COUNT += 1
     elif kind == "pending":
-        # 连登门槛由对话点亮驱动（自动任务也算），与签到 streak_days 独立；
+        # 连登门槛＝连续对话天数 data.streak.days（自动任务也算、断链重置），
+        # 与签到积分 streak_days（连续签到、与对话无关）是两套独立字段；
         # 早上 locked/403 留待巡检确认活跃后复查，不在早上徒劳轮询。
         _REDEEM_PENDING_DATE = today
     else:

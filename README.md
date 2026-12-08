@@ -10,21 +10,21 @@
 
 ## 速览（agent 首读）
 
-| 项 | 值 |
-|---|---|
-| 交付 | `host/` 单目录 7 文件：exe + 5 份外置 `.py`（`tray_host` / `payload` / `growth` / `logutil` / `wbcredential`）+ `config.json`，可整体搬迁（含空格与非 ASCII 目录） |
+| 项   | 值                                                                                                                                                 |
+| --- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 交付  | `host/` 单目录 7 文件：exe + 5 份外置 `.py`（`tray_host` / `payload` / `growth` / `logutil` / `wbcredential`）+ `config.json`，可整体搬迁（含空格与非 ASCII 目录）          |
 | 入口链 | `wb-checkin-host.exe`（只冻结 `boot.py`）→ `config.entry_script`（默认 `tray_host.py`）→ `runpy` 加载 `payload.py` → `runpy init_globals` 注入底座加载 `growth.py` |
-| 时点 | 签到 `checkin_time`=00:05；兑换/早检=签到+5min（00:10）；活跃巡检 `activity_check_time`=16:00。设置页「确认保存」可改，≤60 秒生效 |
-| 真相源 | 配置 `host/config.json`；凭证＝本机 DPAPI 缓存＋客户端内存；签到状态＝`checkin-activity-status`；端点＝客户端 `app.asar` |
-| 权限 | AI 可 commit；**推送由阁主手动** |
+| 时点  | 签到 `checkin_time`=00:05；兑换/早检=签到+5min（00:10）；活跃巡检 `activity_check_time`=16:00。设置页「确认保存」可改，≤60 秒生效                                                 |
+| 真相源 | 配置 `host/config.json`；凭证＝本机 DPAPI 缓存＋客户端内存；签到状态＝`checkin-activity-status`；端点＝客户端 `app.asar`                                                       |
+| 权限  | AI 可 commit；**推送由阁主手动**                                                                                                                           |
 
 ### 三套体系（勿混）
 
-| 体系 | 端点 | 判定/驱动 | 与签到关系 |
-|---|---|---|---|
-| 签到积分 | `POST /billing/meter/daily-checkin` | 设备令牌；`today_checked_in` / `today_credit` 入账 | 程序唯一职责 |
-| 活跃地图 | `GET /activity/growth/heatmap` | `today.is_active`，靠每日对话点亮（自动任务也算） | 独立；签到 200 不保证点亮 |
-| 连登奖励 | `GET /activity/growth/streak` + `POST .../redeem` | `locked`＝天数不足，`available` 可领 | 独立；门槛由对话驱动，与 `streak_days` 无关 |
+| 体系   | 端点                                                | 判定/驱动                                       | 与签到关系                         |
+| ---- | ------------------------------------------------- | ------------------------------------------- | ----------------------------- |
+| 签到积分 | `POST /billing/meter/daily-checkin`               | 设备令牌；`today_checked_in` / `today_credit` 入账 | 程序唯一职责                        |
+| 活跃地图 | `GET /activity/growth/heatmap`                    | `today.is_active`，靠每日对话点亮（自动任务也算）           | 独立；签到 200 不保证点亮               |
+| 连登奖励 | `GET /activity/growth/streak` + `POST .../redeem` | `locked`＝天数不足，`available` 可领                | 独立；门槛＝连续对话天数 `streak.days`（与签到 `streak_days` 是两套字段，详见字段速查表） |
 
 ### agent 操作契约（红线）
 
@@ -36,19 +36,19 @@
 
 ### 符号锚点（精确检索）
 
-| 符号 | 语义 | 文件 |
-|---|---|---|
-| `entry_script` / `required_files` | 引导器入口与缺失检查清单 | `config.json` / `boot.py` |
-| `SCHEDULE` / `next_run_at(cfg)` | 签到时点常量／下次绝对目标时刻（6h 分段睡眠） | `payload.py` |
-| `TICK_MODULES` | 巡检/兑换 tick 编排列表（新增模块加一行） | `payload.py` |
-| `checkin_time` / `activity_check_time` | 两时点配置（设置页写盘） | `config.json` |
-| `_alert` | 统一告警通道（托盘气泡＋置顶模态窗） | `payload.py` |
-| `checkin-activity-status` | 真实状态端点（幂等判断与缺卡复核） | `payload.py` |
-| `get_identity` | 凭证入口（DPAPI 自解＋内存 JWT 降级） | `wbcredential.py` |
-| `_ACTIVITY_ACTIVE_DATE` | 巡检确认当日活跃（兑换复查前置） | `growth.py` |
-| `_REDEEM_PENDING_DATE` | 早查 locked/403 的 pending 标记（仅此时复查） | `growth.py` |
-| `CHECKIN_REDEEM_OFFSET_MIN` / `EARLY_RECHECK_MIN` | 兑换/早检相对签到时点的偏移（5/10 分钟） | `growth.py` / `payload.py` |
-| `_LAST_TRIM_DATE` / `trim_logs` | 跨天裁剪触发标记／30 自然日裁剪 | `logutil.py` |
+| 符号                                                | 语义                                | 文件                         |
+| ------------------------------------------------- | --------------------------------- | -------------------------- |
+| `entry_script` / `required_files`                 | 引导器入口与缺失检查清单                      | `config.json` / `boot.py`  |
+| `SCHEDULE` / `next_run_at(cfg)`                   | 签到时点常量／下次绝对目标时刻（6h 分段睡眠）          | `payload.py`               |
+| `TICK_MODULES`                                    | 巡检/兑换 tick 编排列表（新增模块加一行）          | `payload.py`               |
+| `checkin_time` / `activity_check_time`            | 两时点配置（设置页写盘）                      | `config.json`              |
+| `_alert`                                          | 统一告警通道（托盘气泡＋置顶模态窗）                | `payload.py`               |
+| `checkin-activity-status`                         | 真实状态端点（幂等判断与缺卡复核）                 | `payload.py`               |
+| `get_identity`                                    | 凭证入口（DPAPI 自解＋内存 JWT 降级）          | `wbcredential.py`          |
+| `_ACTIVITY_ACTIVE_DATE`                           | 巡检确认当日活跃（兑换复查前置）                  | `growth.py`                |
+| `_REDEEM_PENDING_DATE`                            | 早查 locked/403 的 pending 标记（仅此时复查） | `growth.py`                |
+| `CHECKIN_REDEEM_OFFSET_MIN` / `EARLY_RECHECK_MIN` | 兑换/早检相对签到时点的偏移（5/10 分钟）           | `growth.py` / `payload.py` |
+| `_LAST_TRIM_DATE` / `trim_logs`                   | 跨天裁剪触发标记／30 自然日裁剪                 | `logutil.py`               |
 
 ---
 
@@ -67,7 +67,7 @@ v2.4.1 及之前读取本机明文登录态 `workbuddy-desktop.info` 取令牌�
 - **设备令牌直发**：签到 POST 尽力附 `X-Device-Token`——系统 Node 加载客户端 N-API 图灵扩展本地产令牌（约 2 秒，不依赖客户端运行）。客户端 11-20 升级后无令牌签到「当场受理但不入活动日历」（缺卡成因）；不可用时退化为无令牌直发。
 - **缺卡复核告警**：签到后查活动日历（`checkin-activity-status` 真源）是否入账，缺卡间隔重试一次仍缺则弹托盘气泡提醒补签——不会静默缺卡。
 - **当日活跃度巡检**：每日 16:00（可改）查 `today.is_active`，为 0 弹置顶窗提醒完成一次对话点亮活跃地图。令牌/网络错只记日志不误报，接口漂移自动探测备用路径写回 config；有限重试（≤3 次或时点起 2h 窗口）触顶即停；当日未运行则不检不补。
-- **连登奖励自动兑换**：窗口绑定签到时点 +5min。查连登状态，`available` 档位（含第 28 天）自动 redeem，成功后托盘气泡告知。门槛由每日对话点亮驱动（自动任务也算），与 `streak_days` 独立——早查 `locked`/403 记 pending、当天仅 1 次 GET 不轮询；待巡检确认活跃后复查一次，仍 locked 静默收口。令牌/网络错有限重试（≤3）；过点不补、次日再来。兑换不带设备令牌；旧 `redeem_check_time` 键忽略。
+- **连登奖励自动兑换**：窗口绑定签到时点 +5min。查连登状态，`available` 档位（含第 28 天）自动 redeem，成功后托盘气泡告知。门槛＝连续对话天数 `data.streak.days`（每日对话+1、断链重置；自动任务也算），与签到积分的 `streak_days` 是两套独立字段（详见字段速查表）——早查 `locked`/403 记 pending、当天仅 1 次 GET 不轮询；待巡检确认活跃后复查一次，仍 locked 静默收口。令牌/网络错有限重试（≤3）；过点不补、次日再来。兑换不带设备令牌；旧 `redeem_check_time` 键忽略。
 - **签到后活跃度早检**：与兑换共用派生时点（签到+5min）顺带查活跃地图，尽早发现平台定时对话任务失败——首次 0 不弹窗，隔 10 分钟复查仍 0 才弹，抑制误报。与 16:00 巡检状态独立、互不干扰。
 - **签到成功提示**：HTTP 200 首签/重试成功输出 `checkin SUCCESS: credit +N, streak M days` 并弹信息气泡「今日积分 +N，连续签到 M 天」；`already` 不弹泡。
 - **网络失败当日重试**：网络异常（`error`）时当日有限重试——间隔 10 分钟×次数（10/20/…/60 分钟，上限 6 次，累计约 3.5 小时）；等待跨下个签到时点时提前让位，全部失败发置顶模态窗，点掉后若过点即自动补签。
@@ -142,18 +142,18 @@ exe 为构筑产物（`host/*.exe` 已被 `.gitignore` 排除）。漏配 `--hid
 
 配置读**程序同目录** `config.json`（源真值＝`host/config.json`），可用 `WB_CHECKIN_CONFIG` 覆盖；图灵扩展目录 `WB_CHECKIN_TURING_ADDON`、密钥缓存 `WB_CHECKIN_KEYCACHE`（默认 `%LOCALAPPDATA%\WorkBuddyCheckin\keycache.json`）亦可覆盖。**引导器例外**：`entry_script` / `required_files` 由冻结的 `boot.py` 固定读程序同目录 config，不受 `WB_CHECKIN_CONFIG` 覆盖。
 
-| 字段 | 说明 |
-|---|---|
-| `entry_script` | 引导器加载的入口脚本名（同目录纯文件名）；缺省 `tray_host.py`。改名只改此项＋实际文件，无需重打包 |
-| `required_files` | 入口之外的必需外置文件清单；缺省 `["payload.py", "wbcredential.py"]`。入口名自动纳入检查；含路径分隔符或 `..` 一律 fail-closed 退出 2 |
-| `api_base` | 接口根地址 |
-| `checkin_paths` / `checkin_status_paths` | 签到 POST / 状态预检与复核 POST 路径候选 |
-| `auth_headers` | 附加请求头 |
-| `turing_addon_dir` | 图灵 N-API 扩展目录（设备令牌源；目录或 node 缺失则退化无令牌）。**自动维护**：失效时从客户端安装根动态发现并写回 |
-| `turing_channel_id` / `turing_product_name` / `turing_product_version` | 图灵 configure 参数。**自动维护**：取自客户端 `cli/product.json`，升级自动跟随 |
-| `checkin_time` | 签到时点 `HH:MM`（默认 `00:05`）；设置页可改、≤60 秒生效 |
-| `activity_check_time` | 活跃度巡检时点 `HH:MM`（默认 `16:00`）；同上 |
-| `activity_paths` | 活跃度查询 GET 路径候选（默认 `["/activity/growth/heatmap"]`）；漂移时自动探测写回 |
+| 字段                                                                     | 说明                                                                                              |
+| ---------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| `entry_script`                                                         | 引导器加载的入口脚本名（同目录纯文件名）；缺省 `tray_host.py`。改名只改此项＋实际文件，无需重打包                                        |
+| `required_files`                                                       | 入口之外的必需外置文件清单；缺省 `["payload.py", "wbcredential.py"]`。入口名自动纳入检查；含路径分隔符或 `..` 一律 fail-closed 退出 2 |
+| `api_base`                                                             | 接口根地址                                                                                           |
+| `checkin_paths` / `checkin_status_paths`                               | 签到 POST / 状态预检与复核 POST 路径候选                                                                     |
+| `auth_headers`                                                         | 附加请求头                                                                                           |
+| `turing_addon_dir`                                                     | 图灵 N-API 扩展目录（设备令牌源；目录或 node 缺失则退化无令牌）。**自动维护**：失效时从客户端安装根动态发现并写回                               |
+| `turing_channel_id` / `turing_product_name` / `turing_product_version` | 图灵 configure 参数。**自动维护**：取自客户端 `cli/product.json`，升级自动跟随                                        |
+| `checkin_time`                                                         | 签到时点 `HH:MM`（默认 `00:05`）；设置页可改、≤60 秒生效                                                          |
+| `activity_check_time`                                                  | 活跃度巡检时点 `HH:MM`（默认 `16:00`）；同上                                                                  |
+| `activity_paths`                                                       | 活跃度查询 GET 路径候选（默认 `["/activity/growth/heatmap"]`）；漂移时自动探测写回                                     |
 
 签到与状态查询均为 **POST**；状态端点用 GET 一律 404；`checkin-activity-status` 才是真实状态，`checkin-status` 返回全零假状态。定时轮次与启动触发均先状态预检：仅 `today_checked_in=true` 幂等跳过；`data.active` 显式 `false` 当日放弃；预检不可达或未确认时照常发签到兜底（HTTP 400 + 业务码 10001 为正常幂等答复）。
 
@@ -161,29 +161,30 @@ exe 为构筑产物（`host/*.exe` 已被 `.gitignore` 排除）。漏配 `--hid
 
 ## 日志与排障
 
-| 文件 | 内容 |
-|---|---|
-| `host/logs/daemon.log` | 每轮签到结果、POST 状态码、下次运行时间、异常堆栈摘要 |
-| `host/logs/host.log` | 图标注册标志与版本、托盘消息码及来源、菜单命令与返回值、启动/退出记录 |
+| 文件                     | 内容                                  |
+| ---------------------- | ----------------------------------- |
+| `host/logs/daemon.log` | 每轮签到结果、POST 状态码、下次运行时间、异常堆栈摘要       |
+| `host/logs/host.log`   | 图标注册标志与版本、托盘消息码及来源、菜单命令与返回值、启动/退出记录 |
 
 两份日志每天首次写入时裁剪至最近 30 自然日（历史 `T` 分隔归一为空格、tmp 原子替换）。
 
-| 现象 | 处置 |
-|---|---|
-| exe 秒退、退出码 1、两份日志均无新增 | 引导器依赖收集缺口：PyInstaller 只分析 `boot.py`，外置模块未冻结（`ModuleNotFoundError`，典型 `ctypes.wintypes`）。跑 `host/build.py` 重打包，改 `.py` 无效 |
-| 搬迁后无法启动 / 弹「启动失败」 | exe、config 及配置所列入口与必需文件须同目录；诊断窗按清单动态列缺失文件与当前目录（退出码 2），配置损坏或入口名含 `../` 同样明确报错 |
-| 主窗口日志区空白 | 确认 `payload.py` 与 exe 同目录且未损坏；日志在 `logs/daemon.log`，首次签到前可能尚未生成 |
-| 托盘残留失效图标 | 壳退出分支 `NIM_DELETE` 须为官方值 `2`；误写 `1` 实为 `NIM_MODIFY`，只改不删（`os._exit(0)` 掩盖） |
-| 到点未签到 / 时点不符 | 签到取 `config.checkin_time`，`next_run_at(cfg)` 返回绝对时刻，`next run at` 精确到配置的 `时:分:00`；巡检取 `config.activity_check_time` |
-| 托盘右键无菜单 | 先确认点的是溢出面板里带 `WorkBuddy 自动签到` 提示的图标；壳须真实顶层窗口注册、`NIF_MESSAGE`、`NOTIFYICON_VERSION_4`，并处理 `WM_CONTEXTMENU` / `WM_RBUTTONUP`；查 `host.log` |
-| 悬浮图标不显示程序名 | `NOTIFYICON_VERSION_4` 下标准 tooltip 被抑制，`uFlags` 须带 `NIF_SHOWTIP`（0x80） |
-| `auth_failed` | 签到 POST 被 401/403 拒绝；运行并登录一次客户端刷新登录态与缓存 |
-| `token_invalid` | 预检所有端点均 401/403 且无 200，判令牌服务端失效；今日签到未发出、不重试不复核。登录客户端后重启本程序 |
-| 取登录态失败 | 检查登录态文件存在且未过期、`keyId` 匹配、客户端曾登录并在本机运行过 |
-| 气泡「今日签到可能未生效」 | 复核缺卡：服务端「当场受理、事后判定」，返回 200 不代表入日历（11-20 引入设备令牌校验）。打开客户端确认或用补签卡；日志应有 `verify -> MISSING from activity calendar` |
+| 现象                         | 处置                                                                                                                                                                            |
+| -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| exe 秒退、退出码 1、两份日志均无新增      | 引导器依赖收集缺口：PyInstaller 只分析 `boot.py`，外置模块未冻结（`ModuleNotFoundError`，典型 `ctypes.wintypes`）。跑 `host/build.py` 重打包，改 `.py` 无效                                                      |
+| 搬迁后无法启动 / 弹「启动失败」          | exe、config 及配置所列入口与必需文件须同目录；诊断窗按清单动态列缺失文件与当前目录（退出码 2），配置损坏或入口名含 `../` 同样明确报错                                                                                                  |
+| 主窗口日志区空白                   | 确认 `payload.py` 与 exe 同目录且未损坏；日志在 `logs/daemon.log`，首次签到前可能尚未生成                                                                                                               |
+| 托盘残留失效图标                   | 壳退出分支 `NIM_DELETE` 须为官方值 `2`；误写 `1` 实为 `NIM_MODIFY`，只改不删（`os._exit(0)` 掩盖）                                                                                                    |
+| 到点未签到 / 时点不符               | 签到取 `config.checkin_time`，`next_run_at(cfg)` 返回绝对时刻，`next run at` 精确到配置的 `时:分:00`；巡检取 `config.activity_check_time`                                                            |
+| 托盘右键无菜单                    | 先确认点的是溢出面板里带 `WorkBuddy 自动签到` 提示的图标；壳须真实顶层窗口注册、`NIF_MESSAGE`、`NOTIFYICON_VERSION_4`，并处理 `WM_CONTEXTMENU` / `WM_RBUTTONUP`；查 `host.log`                                        |
+| 悬浮图标不显示程序名                 | `NOTIFYICON_VERSION_4` 下标准 tooltip 被抑制，`uFlags` 须带 `NIF_SHOWTIP`（0x80）                                                                                                        |
+| `auth_failed`              | 签到 POST 被 401/403 拒绝；运行并登录一次客户端刷新登录态与缓存                                                                                                                                       |
+| `token_invalid`            | 预检所有端点均 401/403 且无 200，判令牌服务端失效；今日签到未发出、不重试不复核。登录客户端后重启本程序                                                                                                                    |
+| 取登录态失败                     | 检查登录态文件存在且未过期、`keyId` 匹配、客户端曾登录并在本机运行过                                                                                                                                        |
+| 气泡「今日签到可能未生效」              | 复核缺卡：服务端「当场受理、事后判定」，返回 200 不代表入日历（11-20 引入设备令牌校验）。打开客户端确认或用补签卡；日志应有 `verify -> MISSING from activity calendar`                                                                |
 | `device token unavailable` | 系统无 `node`、`turing_addon_dir` 不存在或产令牌失败；退化为无令牌直发，可能不入日历。确认 `node` 在 PATH、目录指向 `resources/app.asar.unpacked/native/turing-sdk`（5.12+ 在 `versions/<版本>/resources/...`，程序自动发现写回） |
 
 ---
+
 
 ## 已知边界
 
