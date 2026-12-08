@@ -2,7 +2,7 @@
 
 > WorkBuddy 每日积分签到（仅 Windows）。自 v3.0.0 起由**独立后台常驻程序**执行签到，不依赖 WorkBuddy 客户端保持运行、不依赖其内置自动签到、不依赖 WorkBuddy 自动化任务。
 
-- 版本：**v3.13.0**
+- 版本：**v3.14.0**
 - 许可：**MIT**
 - 作者：Jett
 - 平台：Windows 10 / 11
@@ -30,7 +30,8 @@ v2.4.1 及之前读取本机**明文**登录态 `workbuddy-desktop.info` 取令�
 - **签到成功提示**：签到受理成功（HTTP 200 首签/重试成功）时输出明确成功日志（`checkin SUCCESS: credit +N, streak M days`）并弹托盘信息气泡「今日积分 +N，连续签到 M 天」；`already`（当日早已签过）不弹泡以免骚扰，告警类弹窗保持警告样式不变。
 - **网络失败当日重试**：签到因网络异常（连接失败/超时，结果归为 `error`）时当日有限重试——间隔＝10 分钟×重试次数（10/20/…/60 分钟，上限 6 次，累计约 3.5 小时）；等待将跨过下一定时点（默认 00:05，可在设置页调整）时提前让位避免阻塞定时触发；全部失败发系统模态置顶弹窗，点掉弹窗后主循环恢复，若已过定时点即自动补签。
 - **薄引导器 + 全外置**：exe 只冻结 `boot.py`，界面壳、业务、凭证三份 `.py` 全部由 `runpy` 运行时加载；入口脚本名与必需文件清单由 `config.json` 的 `entry_script` / `required_files` 指定——**改名或增删外置脚本只改配置、零重打包**；仅 boot.py 自身或 Python 依赖集合变化才需重打包。
-- **路径动态推导**：按 exe 自身位置定位外置脚本、配置与日志，源码无写死目录；五文件可整体搬迁到任意路径（含空格与非 ASCII 目录）。
+- **路径动态推导**：按 exe 自身位置定位外置脚本、配置与日志，源码无写死目录；七文件可整体搬迁到任意路径（含空格与非 ASCII 目录）。
+- **日志自动裁剪**：两份日志（`daemon.log`/`host.log`）每天首次写日志时自动裁剪，仅保留最近 **30 个自然日**（按行首日期判定，历史 `T` 分隔时间戳归一为空格格式）；裁剪经临时文件原子替换，不中断写入。GUI「历史信息」页随之只呈现近 30 天内容。
 - **无控制台闪窗**：GUI 进程调用 `node`（设备令牌）与 `tasklist`（进程扫描）等控制台子系统子进程时统一带 `CREATE_NO_WINDOW`，启动不再闪现命令提示符窗口。
 - **运行可见**：业务日志写 `logs/daemon.log` 并由 GUI 主窗口实时滚动展示每轮结果与下次运行时间。「当前信息」页**启动即空白**、只接收本轮启动后产生的日志并逐条流式追加（上一轮内容归入「历史信息」页，不回放）；本轮 `daemon started` 出现时增量切入而非整页重设。
 
@@ -39,7 +40,7 @@ v2.4.1 及之前读取本机**明文**登录态 `workbuddy-desktop.info` 取令�
 ## 架构概览
 
 ```
-后台常驻程序（host/：exe + 4 份外置 .py + config.json，共 6 文件，单一目录交付）
+后台常驻程序（host/：exe + 5 份外置 .py + config.json，共 7 文件，单一目录交付）
   │
   ├─ wb-checkin-host.exe  ← 仅冻结 boot.py
   │     BASE = dirname(sys.executable if frozen else __file__)
@@ -81,10 +82,10 @@ v2.4.1 及之前读取本机**明文**登录态 `workbuddy-desktop.info` 取令�
 ## 快速开始
 
 1. 确认本机 WorkBuddy 曾正确登录过一次（建立登录态与密钥缓存）。
-2. 确认 `host/` 下的 exe 与 `tray_host.py`、`payload.py`、`growth.py`、`wbcredential.py`、`config.json` 六个文件齐全。运行 `host/wb-checkin-host.exe`。GUI 主窗口日志区出现 `daemon started` → `device token ready len=...`（或 `device token unavailable`）→ `startup trigger -> already`（当日已签时预检短路，不再发签到 POST；未签时走 `checkin ... -> 200` 成功链）→ `next run at 次日 00:05:00`（或设置页配置的时点）即正常；**每次启动先查询服务端签到状态，未签才发签到请求**，当日已签即幂等跳过，不视为失败。此后仅在签到时点兜底一轮；每日巡检时点另做一次活跃度检测。设置页可改两个时点（点「确认保存」写盘，≤60 秒生效）。
+2. 确认 `host/` 下的 exe 与 `tray_host.py`、`payload.py`、`growth.py`、`logutil.py`、`wbcredential.py`、`config.json` 七个文件齐全。运行 `host/wb-checkin-host.exe`。GUI 主窗口日志区出现 `daemon started` → `device token ready len=...`（或 `device token unavailable`）→ `startup trigger -> already`（当日已签时预检短路，不再发签到 POST；未签时走 `checkin ... -> 200` 成功链）→ `next run at 次日 00:05:00`（或设置页配置的时点）即正常；**每次启动先查询服务端签到状态，未签才发签到请求**，当日已签即幂等跳过，不视为失败。此后仅在签到时点兜底一轮；每日巡检时点另做一次活跃度检测。设置页可改两个时点（点「确认保存」写盘，≤60 秒生效）。
 3. 点窗口右上角 X 或右键选「缩小到托盘」仅隐藏窗口，程序继续在托盘后台运行；托盘菜单「还原窗口」随时唤回。右键菜单为「开机自启动」（勾选型，首项）+「还原窗口」/「缩小到托盘」/「退出程序」。鼠标悬浮图标会显示程序名 `WorkBuddy 自动签到`。Windows 11 常把新图标收进「隐藏的图标」溢出面板，点任务栏 `^` 展开后找带该提示的图标；如需常驻显示，把它拖到任务栏。
 
-**五文件交付契约**：exe 必须与 `tray_host.py`、`payload.py`、`wbcredential.py`、`config.json` **同目录**，缺一即退出码 2 并弹中文清单诊断窗（无控制台形态下 print 不可见，诊断经系统弹窗呈现）。程序按 `sys.executable`（冻结态）/ `__file__` 动态推导程序目录，源码不含任何绝对目录；五文件可整体改名或搬迁到任意路径（含空格与非 ASCII 目录），日志随新目录生成，无需重装或重打包。无需调试端口、无需桌面快捷方式、无需自动化任务。
+**七文件交付契约**：exe 必须与 `tray_host.py`、`payload.py`、`growth.py`、`logutil.py`、`wbcredential.py`、`config.json` **同目录**，缺一即退出码 2 并弹中文清单诊断窗（无控制台形态下 print 不可见，诊断经系统弹窗呈现）。程序按 `sys.executable`（冻结态）/ `__file__` 动态推导程序目录，源码不含任何绝对目录；七文件可整体改名或搬迁到任意路径（含空格与非 ASCII 目录），日志随新目录生成，无需重装或重打包。无需调试端口、无需桌面快捷方式、无需自动化任务。
 
 ### 从源码运行 / 重新打包
 
@@ -136,6 +137,8 @@ exe 为构筑产物（`host/*.exe` 已被 `.gitignore` 排除），可由上述�
 | `host/logs/daemon.log` | 每轮签到结果、POST 状态码、下次运行时间、异常堆栈摘要 |
 | `host/logs/host.log` | 图标注册标志与版本、托盘消息码及来源、菜单命令与返回值、启动/退出记录 |
 
+两份日志每天首次写入时自动裁剪，仅保留最近 30 个自然日（行首日期判定，历史 `T` 分隔归一为空格格式；临时文件原子替换，不中断写入）。
+
 | 现象 | 处置 |
 |---|---|
 | exe 启动后秒退、退出码 1、两份日志均无新增 | 引导器模式的依赖收集缺口：PyInstaller 只静态分析 `boot.py`，外置脚本运行时加载的模块未冻结（`ModuleNotFoundError`，典型 `ctypes.wintypes`）。运行 `host/build.py` 重打包（清单已固化），改 `.py` 无效 |
@@ -181,12 +184,14 @@ workbuddy-auto-checkin/
     ├── wbcredential.py        # 凭证双通道（DPAPI 自解 + 内存 JWT 降级）+ 密钥缓存（外置）
     ├── payload.py             # 定时签到业务 + 设备令牌 + 缺卡复核 + 调度编排（外置）
     ├── growth.py              # 活跃巡检 + 连登兑换 + pending 复查（外置，由 payload 经 runpy 注入底座加载）
+    ├── logutil.py             # 日志单一底座：路径/时间戳/追加/30 自然日裁剪（外置，payload 与 tray_host 共用）
     ├── build.py               # 一键重打包脚本（图标自动随包，exe 产出本目录）
     └── wb-checkin-host.exe    # gitignored 构筑产物，与外置脚本同目录即交付
         ├── wb-checkin-host.exe # 仅冻结 boot.py
         ├── tray_host.py       # 与源码同步，可热替换
         ├── payload.py         # 与源码同步，可热替换
         ├── growth.py          # 与源码同步，可热替换
+        ├── logutil.py         # 与源码同步，可热替换
         ├── wbcredential.py    # 与源码同步，可热替换
         └── config.json        # 与源码同步
 ```

@@ -3,7 +3,8 @@
   "required_files": [
     "payload.py",
     "growth.py",
-    "wbcredential.py"
+    "wbcredential.py",
+    "logutil.py"
   ],
   "api_base": "https://copilot.tencent.com/v2",
   "turing_addon_dir": "D:/Program Files/WorkBuddy/versions/5.12.3/resources/app.asar.unpacked/native/turing-sdk",

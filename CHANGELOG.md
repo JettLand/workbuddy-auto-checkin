@@ -4,6 +4,18 @@
 
 ---
 
+## [3.14.0] — 2026-12-08
+
+**日志自动裁剪（30 自然日）+ logutil 单一底座收敛**
+
+- **新增 `host/logutil.py`**：日志写入单一底座，集中 `log_path(name)` / `stamp()` / `append(name, msg)` / `trim_logs()`。仅 import `os`/`datetime`/`time`（全在冻结集合），不改 `boot.py`/`build.py`、不重打包。
+- **自动裁剪**：两份日志（`daemon.log`/`host.log`）每天首次 daemon 写入前裁剪，仅保留最近 30 个自然日（行首前 10 位严格解析日期，续行跟随上一有效行取舍），历史 `T` 分隔时间戳在裁剪时归一为空格格式。tmp + `os.replace` 原子替换（占用重试 ≤3 次），失败降级跳过不中断写入。跨天裁剪仅 daemon 通道触发（`host` 通道只写不裁），消除两线程共用 tmp 竞态。
+- **写入端改委托**：`payload.log()`、`tray_host._host_log()`、`tray_host._log_path()` 统一改调 logutil；托盘 `datetime` 孤儿 import 随 `_host_log` 委托一并清理。
+- **冻结态修复**：`tray_host.py` 补 `sys.path.insert(0, <脚本目录>)`——boot.py 以 `runpy.run_path` 加载外置入口不自动加入脚本目录，缺此行则冻结态 `import logutil` 报 `ModuleNotFoundError` 静默崩溃（payload.py 自带该行不受影响）。
+- **config**：`required_files` 增 `logutil.py`（四项）。**清理**零引用的 `logs/logs/` 遗留目录。
+- **文档**：README 文件数统一为 7 文件（exe + 5 外置 .py + config）、补裁剪说明；CHANGELOG 立本条。
+- **验证**：裁剪四态探针 4/4 PASS（混合格式归一 / 续行归属 / 全过期空文件 / cutoff 边界）；冻结 exe 副本实跑 8/8 PASS（双日志新增、零 ModuleNotFoundError/NameError、历史行已裁、当天行保留）；import 白名单核对零越界；生产全量 py_compile 全绿。
+
 ## [3.13.0] — 2026-12-08
 
 **业务模块拆分 + 巡检复查兑换（仅 pending 且确认活跃）+ 连登语义改正**

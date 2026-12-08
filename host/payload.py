@@ -13,10 +13,10 @@ import winreg
 BASE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, BASE)
 import wbcredential
+import logutil
 
 CONFIG_FILE = os.environ.get("WB_CHECKIN_CONFIG") or os.path.join(
     BASE, "config.json")
-LOG = os.path.join(BASE, "logs", "daemon.log")
 SCHEDULE = [(0, 5)]  # checkin_time 解析失败时的兜底默认签到时点
 RETRY_MAX = 6  # 网络类失败当日重试上限；间隔 10min*次数（累计约 3.5h）
 # 活跃度巡检（v3.9.0）：时点可配置、有限自愈、服务端权威判据
@@ -28,11 +28,7 @@ _EXPIRY_LOG_WARNED = False  # 登录令牌到期日志警告的进程内去重�
 
 
 def log(msg):
-    line = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S") + " " + msg
-    os.makedirs(os.path.dirname(LOG), exist_ok=True)
-    with open(LOG, "a", encoding="utf-8") as f:
-        f.write(line + "\n")
-    print(line, flush=True)
+    logutil.append("daemon", msg)
 
 
 def _alert(title, msg, tag):

@@ -1,13 +1,18 @@
 import base64
 import ctypes
 import ctypes.wintypes as w
-import datetime
 import json
 import os
 import runpy
 import sys
 import threading
 import time
+
+# 冻结态 boot.py 以 runpy.run_path 加载本外置脚本，不会自动把脚本目录
+# 加入 sys.path（payload.py 靠自身 sys.path.insert 才能 import 同目录模块）；
+# 与 payload.py 同模式显式插入，确保同目录 logutil 可导入。
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import logutil
 
 U = ctypes.WinDLL("user32", use_last_error=True)
 S = ctypes.WinDLL("shell32", use_last_error=True)
@@ -235,11 +240,7 @@ def _base():
 
 def _host_log(msg):
     try:
-        path = os.path.join(_base(), "logs", "host.log")
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "a", encoding="utf-8") as f:
-            f.write(datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-                    + " " + msg + "\n")
+        logutil.append("host", msg)
     except Exception:
         pass
 
@@ -250,7 +251,7 @@ def _crlf(s):
 
 
 def _log_path():
-    return os.path.join(_base(), "logs", "daemon.log")
+    return logutil.log_path("daemon")
 
 
 def _scroll_caret(edit):
