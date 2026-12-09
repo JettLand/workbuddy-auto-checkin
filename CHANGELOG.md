@@ -12,6 +12,19 @@
 
 ---
 
+## [3.16.0] — 2026-12-09
+
+**取消兑换/早检固定窗口（机会点时机简化，巡检不动）**
+
+- **兑换去窗口**：`_redeem_due` 删窗口判断（原绑定 `checkin_time +5min` 起 2h），`_redeem_tick` 删过点 skipped 分支——程序启动后首个 tick 即查一次；保留 checked/pending 短路、10min 节流、retry≤3 触顶封口、三态处理与 RAW 原文日志。`_redeem_bounds` 与 `CHECKIN_REDEEM_OFFSET_MIN` 随之退役（孤儿清零）。
+- **早检去窗口**：`_activity_early_tick` 删整块窗口 waiting/skipped，启动后首个 tick 即查活跃地图；保留跨日归零、active_date 短路、首次 0 → 10min 复查仍 0 才告警。
+- **巡检不动**：16:00 巡检的 `_activity_bounds`／窗口有限重试与 `_redeem_recheck`（pending＋活跃确认后复查一次）完全保留；`ACTIVITY_RETRY_WINDOW_H` 仅注释去「兑换」字样。
+- **日志**：兑换/早检不再产出 waiting/skipped；当日结论看 `redeem status`／`redeem pending`／`activity early -> active|ZERO`。巡检 waiting/skipped 与 `[redeem] waiting (recheck: …)` 保留。
+- **文档**：README 版本 v3.16.0，速览时点表/特性/架构图/符号锚点/tag 含义/机会点日志段/排障表七处窗口表述同步改；速查表不动。
+- **验证**：全量编译、孤儿符号零命中、逻辑探针（首查/短路/pending/节流/retry/早检复查）、冻结 exe 副本实跑。
+
+---
+
 ## [3.15.0] — 2026-12-08
 
 **日志明确定位与诊断增强（纯观测层，不改业务判据）**

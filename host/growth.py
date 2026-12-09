@@ -10,8 +10,7 @@ import json
 import os
 import wbcredential
 
-ACTIVITY_RETRY_WINDOW_H = 2  # 巡检/兑换窗口＝阈值起 2h
-CHECKIN_REDEEM_OFFSET_MIN = 5  # 兑换窗口＝签到时点 + 5min
+ACTIVITY_RETRY_WINDOW_H = 2  # 巡检窗口＝阈值起 2h
 EARLY_RECHECK_MIN = 10  # 早检首次 0 后的复查间隔（分钟）
 _ACTIVITY_RETRY_MAX = 3
 _ACTIVITY_RETRY_COUNT = 0
@@ -158,7 +157,7 @@ def check_activity(cfg, identity):
 def _activity_early_tick(cfg, probe=False):
     """签到后活跃度早检：确认定时对话任务是否点亮活跃地图（v3.11.0）。
 
-    与兑换共用由 checkin_time 派生的窗口（签到后 5 分钟），零新增配置。
+    v3.16.0 取消固定窗口：启动后首个 tick 即查，零新增配置。
     与 16:00 常规巡检状态独立——不碰 _ACTIVITY_CHECKED_DATE，巡检当日仍会
     再查一次，互不干扰。首次查到 0 不急报（对话自动化可能尚未跑完），隔
     EARLY_RECHECK_MIN 分钟复查仍为 0 才弹窗，抑制误报。
@@ -175,19 +174,7 @@ def _activity_early_tick(cfg, probe=False):
         _EARLY_LAST_DATE = today
     if _EARLY_ACTIVE_DATE == today:
         return True, False  # 当日已出结论
-    threshold, end = _redeem_bounds(cfg)
     now = datetime.datetime.now()
-    if not (threshold <= now < end):
-        if now < threshold:
-            _note("early", "waiting",
-                  "window opens %s, now=%s" % (
-                      threshold.strftime("%H:%M"), now.strftime("%H:%M")))
-        else:
-            _note("early", "skipped",
-                  "window %s-%s elapsed, now=%s" % (
-                      threshold.strftime("%H:%M"), end.strftime("%H:%M"),
-                      now.strftime("%H:%M")))
-        return False, False  # 未到时点或过点不补
     if _EARLY_FIRST_ZERO is not None and (
             now - _EARLY_FIRST_ZERO).total_seconds() < EARLY_RECHECK_MIN * 60:
         return False, False  # 复查节流：距首次 0 未满 10min
@@ -295,33 +282,16 @@ def _activity_tick(cfg):
         _ACTIVITY_RETRY_COUNT += 1
 
 
-def _redeem_bounds(cfg):
-    """当日兑换/早检窗口 (threshold, end)：绑定签到时点 + 5min。
-
-    时点真源为 checkin_time（设置页可改），派生 CHECKIN_REDEEM_OFFSET_MIN
-    分钟作阈值；非法/缺失回落 SCHEDULE 默认签到时点（(0,5)→00:10）。
-    改签到时间后兑换与早检自动跟随，零新增配置键。旧 config 若残留
-    redeem_check_time 一律忽略。
-    """
-    checkin = _parse_hhmm((cfg or {}).get("checkin_time")) or SCHEDULE[0]
-    now = datetime.datetime.now()
-    threshold = now.replace(hour=checkin[0], minute=checkin[1],
-                            second=0, microsecond=0)
-    threshold += datetime.timedelta(minutes=CHECKIN_REDEEM_OFFSET_MIN)
-    return threshold, threshold + datetime.timedelta(
-        hours=ACTIVITY_RETRY_WINDOW_H)
-
-
 def _redeem_due(cfg):
-    """机会点：当日未完成、窗口内、距上次尝试 ≥ REDEEM_POLL_MIN 分钟。"""
+    """机会点：当日未完成、非 pending、距上次尝试 ≥ REDEEM_POLL_MIN 分钟。
+
+    v3.16.0 取消固定窗口：启动后首个 tick 即查；pending 仍留待巡检复查。
+    """
     if _REDEEM_CHECKED_DATE == datetime.date.today().isoformat():
         return False
     if _REDEEM_PENDING_DATE == datetime.date.today().isoformat():
-        return False  # pending 留待巡检确认活跃后复查，早上不轮询(每天1次GET)
-    threshold, end = _redeem_bounds(cfg)
+        return False  # pending 留待巡检确认活跃后复查，不再轮询(每天1次GET)
     now = datetime.datetime.now()
-    if not (threshold <= now < end):
-        return False
     if _REDEEM_LAST_ATTEMPT is not None and (
             now - _REDEEM_LAST_ATTEMPT).total_seconds() < REDEEM_POLL_MIN * 60:
         return False
@@ -417,7 +387,10 @@ def _redeem_attempt(identity, cfg):
 
 
 def _redeem_tick(cfg):
-    """一次兑换机会点：跨日归零 + pending 不计数 + 真失败有限重试。"""
+    """一次兑换机会点：跨日归零 + pending 不计数 + 真失败有限重试。
+
+    v3.16.0 取消固定窗口：启动后首个 tick 即查，retry 触顶即当日封口。
+    """
     global _REDEEM_RETRY_COUNT, _REDEEM_CHECKED_DATE, _REDEEM_LAST_DATE
     global _REDEEM_LAST_ATTEMPT, _REDEEM_PENDING_DATE
     today = datetime.date.today().isoformat()
@@ -428,26 +401,11 @@ def _redeem_tick(cfg):
         _REDEEM_LAST_ATTEMPT = None
     if _REDEEM_CHECKED_DATE == today:
         return
-    threshold, end = _redeem_bounds(cfg)
-    now = datetime.datetime.now()
-    if now >= end:
-        _note("redeem", "skipped",
-              "window %s-%s elapsed, now=%s" % (
-                  threshold.strftime("%H:%M"), end.strftime("%H:%M"),
-                  now.strftime("%H:%M")))
-        if _REDEEM_RETRY_COUNT > 0 and _REDEEM_PENDING_DATE != today:
-            log("redeem abandoned (retry window elapsed)")
-            _REDEEM_CHECKED_DATE = today
-        return
     if _REDEEM_RETRY_COUNT >= _REDEEM_RETRY_MAX:
         log("redeem abandoned (retry limit %d)" % _REDEEM_RETRY_MAX)
         _REDEEM_CHECKED_DATE = today
         return
     if not _redeem_due(cfg):
-        if now < threshold:
-            _note("redeem", "waiting",
-                  "window opens %s, now=%s" % (
-                      threshold.strftime("%H:%M"), now.strftime("%H:%M")))
         return
     _REDEEM_LAST_ATTEMPT = datetime.datetime.now()
     try:
