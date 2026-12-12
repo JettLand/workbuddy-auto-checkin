@@ -2,7 +2,7 @@
 
 > WorkBuddy 每日积分签到（仅 Windows）：自 v3.0.0 起由独立后台常驻程序执行，不依赖客户端运行、内置签到或自动化任务。
 
-- 版本：**v3.17.2**
+- 版本：**v3.18.0**
 - 许可：**MIT**
 - 平台：Windows 10 / 11
 
@@ -14,7 +14,7 @@
 | --- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 交付  | `host/` 单目录 7 文件：exe + 5 份外置 `.py`（`tray_host` / `payload` / `growth` / `logutil` / `wbcredential`）+ `config.json`，可整体搬迁（含空格与非 ASCII 目录）          |
 | 入口链 | `wb-checkin-host.exe`（只冻结 `boot.py`）→ `config.entry_script`（默认 `tray_host.py`）→ `runpy` 加载 `payload.py` → `runpy init_globals` 注入底座加载 `growth.py` |
-| 时点  | 签到 `checkin_time`=00:05；兑换/早检=当日程序启动后首个 tick 即查（v3.16.0 取消固定窗口）；活跃巡检 `activity_check_time`=16:00。设置页「确认保存」可改，≤60 秒生效                              |
+| 时点  | 签到 `checkin_time`=00:05；兑换/早检/拟真激活=当日程序启动后首个 tick 即查（v3.16.0 取消固定窗口）；活跃巡检 `activity_check_time`=16:00。设置页「确认保存」可改，≤60 秒生效                              |
 | 真相源 | 配置 `host/config.json`；凭证＝本机 DPAPI 缓存＋客户端内存；签到状态＝`checkin-activity-status`；端点＝客户端 `app.asar`                                                       |
 | 权限  | AI 可 commit；**推送由阁主手动**                                                                                                                           |
 
@@ -48,6 +48,7 @@
 | `_ACTIVITY_ACTIVE_DATE`                           | 巡检确认当日活跃（兑换复查前置）                  | `growth.py`                |
 | `_REDEEM_PENDING_DATE`                            | 早查 locked/403 的 pending 标记（仅此时复查） | `growth.py`                |
 | `EARLY_RECHECK_MIN`                              | 早检首次 0 后的复查间隔（10 分钟）                | `growth.py`                |
+| `_ACTIVATION_DONE_DATE` / `_activation_tick`     | 拟真激活当日完成标记／三段式激活机会点            | `growth.py`                |
 | `_LAST_TRIM_DATE` / `trim_logs`                   | 跨天裁剪触发标记／30 自然日裁剪                 | `logutil.py`               |
 
 ---
@@ -70,7 +71,9 @@ v2.4.1 及之前读取本机明文登录态 `workbuddy-desktop.info` 取令牌�
 - **连登奖励自动兑换**：程序启动后首个 tick 即查（v3.16.0 取消固定窗口）。查连登状态，`available` 档位（含第 28 天）自动 redeem，成功后托盘气泡告知。门槛＝连续对话天数 `data.streak.days`（每日对话+1、断链重置；自动任务也算），与签到积分的 `streak_days` 是两套独立字段（详见字段速查表）——早查 `locked`/403 记 pending、当天仅 1 次 GET 不轮询；待活跃确认后复查一次（巡检或签到后早检任一判活跃即触发，v3.16.1 起早检复用复查信号），仍 locked 静默收口。令牌/网络错有限重试（≤3）；当日只查一次，次日再来。兑换不带设备令牌；旧 `redeem_check_time` 键忽略。
 - **签到后活跃度早检**：程序启动后首个 tick 即查活跃地图（v3.16.0 取消固定窗口），尽早发现平台定时对话任务失败——首次 0 不弹窗，隔 10 分钟复查仍 0 才弹，抑制误报。与 16:00 巡检状态独立、互不干扰；查到活跃时复用连登复查信号（v3.16.1），令 pending 兑换当轮跟进，不必等 16:00 巡检。
 - **连登断档自动补登**（v3.17.0；v3.17.1 改为当月全补）：复用活跃地图与连登状态接口，发现当月有活跃断档日（`heatmap.cells[].score=0`）且持有补登卡（`makeup_cards.balance>0`）时，按**最近优先**逐张补登（`POST /activity/growth/makeup-cards/use`），保住连续对话链条。**一轮补完当月所有断档**，受卡余额递减约束（余额耗尽即停）；补登仅限当前自然月（跨月无意义）。写请求不重试、结构异常整段停止不猜测；已补日期 `makeup_dates` 作幂等排除，400 `no makeup needed` 视为正常竞争继续下一张。补登插在兑换前，同轮兑换即读到最新连登天数。只取连登体系字段，不涉及签到缺卡判定（三套体系勿混）。旧「当日上限 1 张」护栏代码未删，仅由开关 `_MAKEUP_DAILY_LIMIT=False` 短路；置 True 即恢复旧行为。
-- **签到成功提示**：HTTP 200 首签/重试成功输出 `checkin SUCCESS: credit +N, streak M days` 并弹信息气泡「今日积分 +N，连续签到 M 天」；`already` 不弹泡。
+- **拟真对话激活**（v3.18.0，`activation_enabled` 默认开）：活跃度 `score<=0` 时自主发完整三段式对话点亮当日活跃——建会话 → `chat/completions` 流式读到 `[DONE]`（模型 `hy4flash`）→ `/v2/report` 三类事件上报（`chat_request_send`/`response`/`message_send`，计分关键）；**`score>0` 直接跳过、零请求**（活跃>0 即完成当日登录激活，绝不连续发）。当日成功不再发、失败有限重试≤3、10 分钟节流。走网页端 `www.workbuddy.cn/console` 纯服务端链路（关客户端仍生效；客户端 v2 链路挂本地代理无法脱机复刻）。`activation_force_once` 供一次性强制验证、成功后自动清零。平台侧「每日对话激活」自动化需暂停以免竞争。
+- **关键成功日志中文**：签到成功／连登兑换成功／补登成功／活跃激活成功均以中文【】标记输出（`【签到成功】…`、`【连登奖励兑换成功】…`、`【补登成功】…`、`【活跃度激活成功】…`），便于从英文流水中一眼区分；显式传 tag 保证归到正确 `[tag]`，RAW 原文照常保留。
+- **签到成功提示**：HTTP 200 首签/重试成功输出 `【签到成功】积分 +N，连续签到 M 天` 并弹信息气泡「今日积分 +N，连续签到 M 天」；`already` 不弹泡。
 - **网络失败当日重试**：网络异常（`error`）时当日有限重试——间隔 10 分钟×次数（10/20/…/60 分钟，上限 6 次，累计约 3.5 小时）；等待跨下个签到时点时提前让位，全部失败发置顶模态窗，点掉后若过点即自动补签。
 - **日志自动裁剪**：两份日志每天首次 daemon 写入前裁剪至最近 30 自然日（行首日期判定，历史 `T` 分隔归一为空格），tmp + `os.replace` 原子替换、不中断写入；GUI「历史信息」页随之只呈现近 30 天。
 - **运行可见**：`logs/daemon.log` 由 GUI 实时滚动展示。「当前信息」页启动即空白、只收本轮日志并逐条流式追加（上轮归入「历史信息」不回放）；`daemon started` 出现时增量切入而非整页重设。子进程 `node`/`tasklist` 统一带 `CREATE_NO_WINDOW`，启动不闪控制台窗。
@@ -99,9 +102,10 @@ v2.4.1 及之前读取本机明文登录态 `workbuddy-desktop.info` 取令牌�
   │     设备令牌；启动/定时：状态预检 → 幂等短路 → 签到 POST（附设备令牌）
   │     底座（log/get/post/_alert/配置写回）经 runpy init_globals 注入 growth
   │
-  ├─ growth.py  活跃巡检＋连登补登＋连登兑换＋pending 复查
+  ├─ growth.py  活跃巡检＋拟真激活＋连登补登＋连登兑换＋pending 复查
   │     巡检 16:00：GET heatmap → 活跃度判定 → 零活跃告警
-  │     补登 启动即查：断档日(score=0)＋补登卡 → 补最近一日（当日 1 张）
+  │     激活 启动即查：score<=0 → 建会话→chat流→/v2/report（hy4flash，score>0 跳过）
+  │     补登 启动即查：断档日(score=0)＋补登卡 → 一轮补完当月（余额递减）
   │     兑换 启动即查：GET streak → available 档位自动 redeem
   │     pending ＋巡检确认活跃 → 复查一次（仅 pending，每天 1 次 GET）
   │
@@ -156,6 +160,8 @@ exe 为构筑产物（`host/*.exe` 已被 `.gitignore` 排除）。漏配 `--hid
 | `checkin_time`                                                         | 签到时点 `HH:MM`（默认 `00:05`）；设置页可改、≤60 秒生效                                                          |
 | `activity_check_time`                                                  | 活跃度巡检时点 `HH:MM`（默认 `16:00`）；同上                                                                  |
 | `activity_paths`                                                       | 活跃度查询 GET 路径候选（默认 `["/activity/growth/heatmap"]`）；漂移时自动探测写回                                     |
+| `activation_enabled`                                                   | 拟真对话激活开关（默认 `true`）；`score<=0` 时发完整三段式点亮当日活跃，`score>0` 跳过                                        |
+| `activation_force_once`                                                | 一次性强制验证开关（默认 `false`）；置 true 忽略 score 判据发一次，成功后自动清零写回                                           |
 
 签到与状态查询均为 **POST**；状态端点用 GET 一律 404；`checkin-activity-status` 才是真实状态，`checkin-status` 返回全零假状态。定时轮次与启动触发均先状态预检：仅 `today_checked_in=true` 幂等跳过；`data.active` 显式 `false` 当日放弃；预检不可达或未确认时照常发签到兜底（HTTP 400 + 业务码 10001 为正常幂等答复）。
 
@@ -178,6 +184,7 @@ exe 为构筑产物（`host/*.exe` 已被 `.gitignore` 排除）。漏配 `--hid
 | `[redeem]` | 连登兑换状态、到账原文、复查等待活跃确认 |
 | `[makeup]` | 连登断档补登：候选取最近、成功原文、无卡/无断档/竞争跳过 |
 | `[activity]` | 活跃巡检、早检；巡检机会点 waiting/skipped |
+| `[activation]` | 拟真对话激活三段式（建会话／chat 流／事件上报）、成功与失败 |
 | `[cred]` | 登录令牌、设备令牌（图灵盾）、凭证来源 |
 | `[sched]` | 启动、下次运行、触发结果、重试、告警通道等调度项 |
 

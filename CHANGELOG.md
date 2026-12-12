@@ -12,6 +12,20 @@
 
 ---
 
+## [3.18.0] — 2026-12-13
+
+**拟真对话激活（脱离客户端定时任务）＋关键成功日志中文化**
+
+- **背景取证**：① 阁主出示客户端截图——多日「每日对话激活」任务模型层失败（额度超限／暂无响应），活跃仍点亮，坐实「模型层失败≠不计入」。② 连查 heatmap `today.score`：02:35=149→02:40=154 (+5)→02:43=159，15s 内不变＝**事件驱动瞬时累加**，每次对话请求送达 +N。③ 上轮「裸 `chat/completions` 200 送达但 score 不变」的阴性结论**不成立**——探针不拟真（错端点 `/console/chat/completions` 是第三方仓库的、错模型 `glm-5.2` 客户端无此 id、读首块即断、缺 `/v2/report` 事件上报）。
+- **链路取证（本机客户端 asar 5.12.3）**：客户端 v2 端点 `copilot.tencent.com/v2/chat/completions` 前面挂 `VlmUpstream` 本地 HTTP 代理（注入全套 gateway headers + HMAC 上下文签名），关客户端即失效、外部无法复刻；网页端 console 链路（`www.workbuddy.cn/console/*` + `/v2/report`）是纯服务端 HTTP，本地 JWT 缓存未过期即可直连。真实模型族含 `hy4flash`（快速问答，即阁主指定 Hy4 flash）。
+- **决定性验证**：完整三段式实发一次——① `POST /console/webchat/conversations` 200 拿真实 `conversationId` ② `POST /console/chat/completions`（`model=hy4flash`,`stream:true`）流式读到 `[DONE]`、拿服务端消息 id ③ `POST /v2/report` 三类事件（`chat_request_send`/`response`/`message_send`）200 `code:0`——**score 169→171 (+2)**。对照上轮裸请求 +0，坐实计分靠完整三段式（尤指事件上报），非裸请求送达。
+- **实现（`growth.py` + `payload.py` + `config.json`）**：`_activation_tick` 机会点——活跃度 `score>0` 直接跳过零写（阁主硬约束「活跃>0 即完成当日登录激活，绝不连续发」）；`score<=0` 发三段式，当日成功不再发、失败重试≤3、10min 节流。`payload.py` 新增 `post_stream()`（复用已冻结 urllib 逐行读 SSE、零新增 import）经 `runpy init_globals` 注入；`TICK_MODULES` 现 6 项（增 `_activation_tick`）；`_TAG_RULES` 增 `activation`。config 增 `activation_enabled`(true) / `activation_force_once`(验证后置 false)。平台侧「每日对话激活」自动化已 PAUSED，留待次日 score=0 窗口做本地独占对照。
+- **关键成功日志中文**：签到／连登兑换／补登／激活四处成功日志改中文【】标记——`【签到成功】积分 +N，连续签到 M 天`／`【连登奖励兑换成功】N 天档：…`／`【补登成功】目标日期 … RAW: …`／`【活跃度激活成功】…`。因 `_infer_tag` 靠正文英文前缀归类，四处**显式传 tag** 避免掉 `[misc]`；RAW 原文全部保留（守「成功原文日志必须完整」红线）。
+- **验证**：py_compile 双文件通过；激活机检 4 项（注入链/未启用跳过/score>0 零写 post_calls=0/force 全链路）+ 真实端到端实跑（6 tick、三段式全 200）；中文化探针 3/3（中文不传 tag 掉 misc、显式 tag 归位、真实输出中文+数值）。
+- **文档**：README 版本 v3.18.0，新增激活/日志中文化特性、架构图、日志标签 `[activation]`、两个 config 键、符号锚点；CHANGELOG 本条。
+
+---
+
 ## [3.17.2] — 2026-12-13
 
 **补登 skipped 原因极简标签 + 按原因去重**

@@ -31,7 +31,8 @@ _EXPIRY_LOG_WARNED = False  # 登录令牌到期日志警告的进程内去重�
 # 用前缀而非子串：alert 正文含 "(activity zero)" 也不误归 activity。
 _TAG_RULES = (
     ("checkin", "checkin"), ("verify", "checkin"),
-    ("redeem", "redeem"), ("makeup", "makeup"), ("activity", "activity"),
+    ("redeem", "redeem"), ("makeup", "makeup"),
+    ("activation", "activation"), ("activity", "activity"),
     ("turing", "cred"), ("device token", "cred"), ("identity", "cred"),
     ("login token", "cred"), ("token", "cred"),
     ("daemon started", "sched"),
@@ -300,6 +301,34 @@ def post(url, token, uid, domain, headers, body=None):
         return 0, "ERR:" + str(e)
 
 
+def post_stream(url, token, uid, domain, headers, body, on_line):
+    """流式 POST：逐行回调 on_line(line)，用于 SSE 读到 [DONE] 收尾。
+
+    仅 chat/completions 激活链路使用；复用已冻结的 urllib，零新增 import。
+    on_line 返回 True 表示提前停止（如读到 [DONE]）。返回 HTTP 码。
+    """
+    req = urllib.request.Request(url, data=body, method="POST")
+    req.add_header("Authorization", "Bearer " + token)
+    req.add_header("X-User-Id", uid)
+    req.add_header("X-Domain", domain)
+    req.add_header("Content-Type", "application/json")
+    for name, value in (headers or {}).items():
+        if name.lower() not in ("content-type", "x-domain"):
+            req.add_header(name, value)
+    try:
+        with urllib.request.urlopen(req, timeout=90) as r:
+            code = r.getcode()
+            for raw in r:
+                if on_line(raw.decode("utf-8", "replace").rstrip("\r\n")):
+                    break
+            return code
+    except urllib.error.HTTPError as e:
+        e.read()
+        return e.code
+    except Exception:
+        return 0
+
+
 def _announce_success(text):
     """签到受理 200 时输出明确成功日志与托盘信息气泡（轻量，不弹模态窗）。"""
     credit = streak = "?"
@@ -315,7 +344,7 @@ def _announce_success(text):
                 else data.get("streak_days")
     except Exception:
         pass
-    log("checkin SUCCESS: credit +%s, streak %s days" % (credit, streak))
+    log("【签到成功】积分 +%s，连续签到 %s 天" % (credit, streak), tag="checkin")
     balloon = globals().get("_tray_balloon")
     if balloon:
         try:
@@ -592,6 +621,7 @@ def _load_growth():
     """一次性加载外置 growth 模块，注入底座并取回机会点函数列表。"""
     injected = {
         "log": log, "_alert": _alert, "get": get, "post": post,
+        "post_stream": post_stream,
         "_resp_data": _resp_data, "_save_config": _save_config,
         "_parse_hhmm": _parse_hhmm, "SCHEDULE": SCHEDULE,
         "_tray_notify": globals().get("_tray_notify"),
@@ -599,8 +629,8 @@ def _load_growth():
     }
     ns = runpy.run_path(os.path.join(BASE, "growth.py"), init_globals=injected)
     return [ns[name] for name in (
-        "_activity_tick", "_activity_early_tick", "_makeup_tick",
-        "_redeem_tick", "_redeem_recheck")]
+        "_activity_tick", "_activity_early_tick", "_activation_tick",
+        "_makeup_tick", "_redeem_tick", "_redeem_recheck")]
 
 
 TICK_MODULES = _load_growth()

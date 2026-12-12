@@ -37,6 +37,17 @@ _MAKEUP_DONE_DATE = None  # 当日已成功补登（跨日归零；是否拦截�
 _MAKEUP_LAST_DATE = None  # 补登标记所属日期（用于跨日归零）
 _MAKEUP_DAILY_LIMIT = False  # v3.17.1：False=取消"当日 1 张"拦截，一轮补完当月断档；改 True 即恢复旧行为（护栏保留不删）
 
+# 拟真对话激活（v3.18.0）：活跃度<=0 时自主发完整对话点亮，脱离客户端定时任务依赖。
+_ACTIVATION_RETRY_MAX = 3   # 当日失败重试上限（写接口不刷屏）
+_ACTIVATION_RETRY_COUNT = 0
+_ACTIVATION_DONE_DATE = None   # 当日已成功激活（链路发出且 score 由 0 转正）
+_ACTIVATION_LAST_DATE = None
+_ACTIVATION_LAST_ATTEMPT = None
+_ACTIVATION_BASE = "https://www.workbuddy.cn"  # 网页端 console 链路（关客户端仍生效）
+_ACTIVATION_MODEL = "hy4flash"  # 桌面快速问答模型 id（阁主指定 Hy4 flash）
+_ACTIVATION_UA = "WorkBuddy/5.12.3 WorkBuddy/5.12.3 CLI/2.165.0"
+_ACTIVATION_PROMPT = "你好，请简短回复一句话。"
+
 # 机会点决策日志：同 (tag, state) 当日只记一条，避免 60s 轮询刷屏。
 _TICK_NOTES = {}
 
@@ -382,12 +393,11 @@ def _redeem_attempt(identity, cfg):
                     d = json.loads(rtext) or {}
                     if d.get("code") == 0:
                         data = d.get("data") or {}
-                        log("redeem %s SUCCESS: credit +%s energy +%s "
-                            "cards +%s chances +%s" % (
-                                tier, data.get("credit_granted"),
-                                data.get("energy_granted"),
-                                data.get("cards_granted"),
-                                data.get("chances_granted")))
+                        log("【连登奖励兑换成功】%s 天档：积分 +%s、能量 +%s、补登卡 +%s、机会 +%s"
+                            % (tier, data.get("credit_granted"),
+                               data.get("energy_granted"),
+                               data.get("cards_granted"),
+                               data.get("chances_granted")), tag="redeem")
                         log("redeem %s RAW: %s" % (tier, rtext))
                         any_success = True
                         continue
@@ -639,7 +649,7 @@ def _makeup_tick(cfg):
             try:
                 rd = json.loads(rtext) or {}
                 if isinstance(rd, dict) and rd.get("code") == 0:
-                    log("makeup SUCCESS target=%s RAW: %s" % (d, rtext))
+                    log("【补登成功】目标日期 %s RAW: %s" % (d, rtext), tag="makeup")
                     _MAKEUP_DONE_DATE = today
                     balance -= 1  # 本地递减，防超发（服务端为最终权威）
                     continue
@@ -652,3 +662,183 @@ def _makeup_tick(cfg):
             continue
         log("makeup POST failed target=%s code=%s RAW: %s" % (d, rcode, rtext))
         break
+
+
+def _activation_headers(token, uid, domain, extra=None):
+    """网页端 console 链路统一头（sse 时额外 Accept=text/event-stream）。"""
+    h = {"Authorization": "Bearer " + token, "Content-Type": "application/json",
+         "Accept": "application/json, text/plain, */*",
+         "Origin": _ACTIVATION_BASE,
+         "Referer": _ACTIVATION_BASE + "/profile/growth-center",
+         "User-Agent": _ACTIVATION_UA, "X-User-Id": uid, "X-Domain": domain}
+    if extra:
+        h.update(extra)
+    return h
+
+
+def _activation_do(cfg, identity, force=False):
+    """发一次完整三段式拟真对话，成功返回 True。
+
+    force=True 时忽略 score 判据（供今日强制验证：仍需 config 开关打开）。
+    判据：非 force 且 score>0 → 当日已激活，直接跳过、零写入。
+    identity=(token, uid, domain)。成功判据＝三段式 HTTP 均 200 且
+    建会话拿到 conversationId、chat 读到 [DONE]（或拿到消息 id）。
+    """
+    token, uid, domain = identity
+    # 判据：先查活跃度，>0 即完成当日登录激活，绝不发请求（阁主约束）。
+    if not force:
+        paths = cfg.get("activity_paths") or ["/activity/growth/heatmap"]
+        kind, today = _activity_fetch(cfg, token, uid, domain, paths)
+        if kind == "ok" and isinstance(today, dict):
+            active = today.get("is_active")
+            score = today.get("score") or 0
+            if active is True or (active is None and isinstance(score, (int, float))
+                                  and score > 0):
+                log("activation skipped (score=%s already active)" % score)
+                return True  # 已激活，视为本机会点完成（不写、不重试）
+        else:
+            # 活跃度接口不可用：不盲目发对话，留待下个机会点（只记日志）
+            _note("activation", "skipped", "活跃度接口不可用", by_detail=True)
+            return False
+    base = _ACTIVATION_BASE
+    headers = _activation_headers(token, uid, domain)
+
+    # ① 建会话
+    conv_name = "daily-activate-" + datetime.date.today().isoformat()
+    body1 = json.dumps({"name": conv_name + "-" + _new_client_token()[:8]}).encode("utf-8")
+    c1, t1 = post(base + "/console/webchat/conversations",
+                  token, uid, domain, headers, body=body1)
+    conv_id = ""
+    if c1 == 200:
+        try:
+            conv_id = str(((json.loads(t1) or {}).get("data") or {})
+                          .get("conversationId") or "")
+        except Exception:
+            pass
+    log("activation step1 create conv HTTP=%s id=%s RAW: %s" % (c1, conv_id, t1))
+    if not conv_id:
+        log("activation ABORT (no conversation id)")
+        return False
+
+    # ② chat/completions 流式读到 [DONE]
+    chat_body = json.dumps({"messages": [{"role": "user", "content": _ACTIVATION_PROMPT}],
+                            "model": _ACTIVATION_MODEL, "stream": True,
+                            "conversationId": conv_id}).encode("utf-8")
+    sse_headers = _activation_headers(token, uid, domain,
+                                      {"Accept": "text/event-stream"})
+    state = {"mid": "", "done": False, "reply": ""}
+
+    def _on_line(line):
+        if not line.startswith("data: "):
+            return False
+        dd = line[6:]
+        if dd.strip() in ("[DONE]", "[完成]", "[✅完成]"):
+            state["done"] = True
+            return True  # 提前停止
+        try:
+            jj = json.loads(dd)
+            if not state["mid"] and jj.get("id"):
+                state["mid"] = str(jj["id"])
+            for ch in jj.get("choices", []):
+                cp = (ch.get("delta") or {}).get("content", "")
+                if cp:
+                    state["reply"] += cp
+        except Exception:
+            pass
+        return False
+
+    c2 = post_stream(base + "/console/chat/completions",
+                     token, uid, domain, sse_headers, chat_body, _on_line)
+    log("activation step2 chat HTTP=%s done=%s mid=%s" %
+        (c2, state["done"], state["mid"]))
+    if c2 != 200 or not (state["done"] or state["mid"]):
+        log("activation step2 FAILED, abort report")
+        return False
+
+    # ③ /v2/report 三类事件上报（活跃计分关键）
+    now_ms = int(datetime.datetime.now().timestamp() * 1000)
+    rid = "cmb-" + _new_client_token()
+    common = {"userId": uid, "userNickname": "", "ideName": "web-Agents",
+              "ideType": "web-Agents", "mode": "CLOUD", "userAgent": _ACTIVATION_UA,
+              "os": "Win32", "timezone": "Asia/Shanghai"}
+    mid = state["mid"] or ("cmb-" + _new_client_token())
+    events = [
+        {"eventCode": "chat_request_send", "timestamp": now_ms, "reportDelay": 0,
+         **common, "mode": "craft", "conversationId": conv_id, "requestId": rid,
+         "requestModelId": _ACTIVATION_MODEL, "requestModelName": "Hy4 flash",
+         "inputLength": len(_ACTIVATION_PROMPT), "customAgentName": ""},
+        {"eventCode": "chat_request_response", "timestamp": now_ms + 100,
+         "reportDelay": 0, **common, "conversationId": conv_id, "requestId": rid,
+         "requestModelId": _ACTIVATION_MODEL, "requestModelName": "Hy4 flash",
+         "toolCallCount": 0, "inputToken": max(1, len(_ACTIVATION_PROMPT) // 4),
+         "outputToken": max(1, len(state["reply"]) // 4),
+         "totalToken": max(2, (len(_ACTIVATION_PROMPT) + len(state["reply"])) // 4)},
+        {"eventCode": "chat_message_send", "timestamp": now_ms + 50,
+         "reportDelay": 0, **common, "conversationId": conv_id, "requestId": rid,
+         "messageId": mid, "requestModelId": _ACTIVATION_MODEL,
+         "requestModelName": "Hy4 flash", "historyCount": 1,
+         "isContextTruncated": False, "currentStepCount": 1, "traceId": rid,
+         "rootRequestId": rid, "parentConversationId": conv_id,
+         "agentName": "cli", "agentType": "main"},
+    ]
+    body3 = json.dumps(events).encode("utf-8")
+    c3, t3 = post(base + "/v2/report", token, uid, domain, headers, body=body3)
+    log("activation step3 report HTTP=%s RAW: %s" % (c3, t3))
+    if c3 != 200:
+        log("activation step3 FAILED")
+        return False
+    log("【活跃度激活成功】完整对话链路已送达，消息 id=%s" % mid, tag="activation")
+    return True
+
+
+def _activation_tick(cfg):
+    """拟真对话激活机会点：活跃度<=0 时自主发完整链路点亮（v3.18.0）。
+
+    config.activation_enabled 默认 false（未验证不自动写）；打开后：
+    - 启动后首个 tick 即查活跃度，>0 跳过（不写），<=0 发三段式；
+    - 成功当日不再发（_ACTIVATION_DONE_DATE），失败有限重试≤3；
+    - activation_force_once=true 时今日忽略 score 判据强制发一次（验证用，
+      成功后自动清除该标记），用于阁主"今天强制验证一轮"。
+    """
+    global _ACTIVATION_RETRY_COUNT, _ACTIVATION_DONE_DATE
+    global _ACTIVATION_LAST_DATE, _ACTIVATION_LAST_ATTEMPT
+    today = datetime.date.today().isoformat()
+    if _ACTIVATION_LAST_DATE != today:
+        _ACTIVATION_RETRY_COUNT = 0
+        _ACTIVATION_DONE_DATE = None
+        _ACTIVATION_LAST_ATTEMPT = None
+        _ACTIVATION_LAST_DATE = today
+    if not cfg.get("activation_enabled"):
+        _note("activation", "skipped", "未启用", by_detail=True)
+        return
+    force = bool(cfg.get("activation_force_once"))
+    if _ACTIVATION_DONE_DATE == today and not force:
+        _note("activation", "skipped", "当日已激活", by_detail=True)
+        return
+    if _ACTIVATION_RETRY_COUNT >= _ACTIVATION_RETRY_MAX and not force:
+        _note("activation", "skipped", "重试触顶", by_detail=True)
+        return
+    # 节流：距上次尝试 <10min（force 绕过）
+    if _ACTIVATION_LAST_ATTEMPT is not None and not force:
+        if (datetime.datetime.now() - _ACTIVATION_LAST_ATTEMPT).total_seconds() < 600:
+            return
+    try:
+        identity = wbcredential.get_identity()
+    except Exception as e:
+        log("activation identity ERROR %s: %s" % (type(e).__name__, e))
+        return
+    _ACTIVATION_LAST_ATTEMPT = datetime.datetime.now()
+    ok = _activation_do(cfg, identity, force=force)
+    if ok:
+        _ACTIVATION_DONE_DATE = today
+        _ACTIVATION_RETRY_COUNT = 0
+        # force=False 且 score>0 时 _activation_do 返回 True 表示"已激活跳过"，
+        # 非真实发送；用 done 日志而非 SUCCESS，避免误读。
+        log("activation done (force=%s)" % force)
+        if force and _save_config({"activation_force_once": False}):
+            cfg["activation_force_once"] = False
+            log("activation force_once auto-cleared")
+    else:
+        _ACTIVATION_RETRY_COUNT += 1
+        log("activation FAILED (retry %d/%d)" %
+            (_ACTIVATION_RETRY_COUNT, _ACTIVATION_RETRY_MAX))
