@@ -33,8 +33,9 @@ _REDEEM_PENDING_DATE = None  # 首查 pending，留待活跃确认复查（早�
 _REDEEM_RECHECKED_DATE = None  # 复查已执行（当日不再复查）
 _REDEEM_LAST_DATE = None
 _REDEEM_LAST_ATTEMPT = None
-_MAKEUP_DONE_DATE = None  # 当日已成功补登（上限 1 张，跨日归零）
+_MAKEUP_DONE_DATE = None  # 当日已成功补登（跨日归零；是否拦截由 _MAKEUP_DAILY_LIMIT 决定）
 _MAKEUP_LAST_DATE = None  # 补登标记所属日期（用于跨日归零）
+_MAKEUP_DAILY_LIMIT = False  # v3.17.1：False=取消"当日 1 张"拦截，一轮补完当月断档；改 True 即恢复旧行为（护栏保留不删）
 
 # 机会点决策日志：同 (tag, state) 当日只记一条，避免 60s 轮询刷屏。
 _TICK_NOTES = {}
@@ -573,11 +574,12 @@ def _makeup_candidates(streak_body, heatmap_body):
 
 
 def _makeup_tick(cfg):
-    """连登断档自动补登机会点：复用 heatmap/streak GET，当日上限 1 张、写不重试。
+    """连登断档自动补登机会点：复用 heatmap/streak GET，一轮补完当月断档、写不重试。
 
     纯计算交 _makeup_candidates；网络/状态/写护栏全在本层。任何结构异常
     整段停止不猜测；令牌/网络错只记机会点不误判。补登插在兑换前，令
-    同轮兑换读到最新连登天数（跨模块零耦合）。
+    同轮兑换读到最新连登天数（跨模块零耦合）。v3.17.1 取消当日 1 张上限，
+    按 balance 递减连补 dates[] 全部断档；旧行为可置 _MAKEUP_DAILY_LIMIT=True 恢复。
     """
     global _MAKEUP_DONE_DATE, _MAKEUP_LAST_DATE
     today = datetime.date.today().isoformat()
@@ -585,7 +587,7 @@ def _makeup_tick(cfg):
     if _MAKEUP_LAST_DATE != today:
         _MAKEUP_DONE_DATE = None
         _MAKEUP_LAST_DATE = today
-    if _MAKEUP_DONE_DATE == today:
+    if _MAKEUP_DAILY_LIMIT and _MAKEUP_DONE_DATE == today:
         _note("makeup", "skipped", "done today")
         return
     try:
@@ -600,7 +602,8 @@ def _makeup_tick(cfg):
     if code != 200 or not isinstance(sdata, dict):
         _note("makeup", "skipped", "streak unavailable")
         return
-    if _makeup_balance(sdata) <= 0:
+    balance = _makeup_balance(sdata)
+    if balance <= 0:
         _note("makeup", "skipped", "no card")
         return
     token, uid, domain = identity
@@ -617,24 +620,31 @@ def _makeup_tick(cfg):
     if not dates:
         _note("makeup", "skipped", "no broken date")
         return
-    d = dates[0]  # R1 最近优先
+    # v3.17.1：一轮补完当月断档（dates 已按最近优先）；受 balance 递减约束，
+    # 余额耗尽即停。单张写不重试：成功/竞争继续下一张，其他失败整段停止。
     base = (cfg.get("api_base") or "").rstrip("/")
     headers = cfg.get("auth_headers")
-    body = json.dumps({"target_date": d}).encode("utf-8")
-    rcode, rtext = post(base + "/activity/growth/makeup-cards/use",
-                        token, uid, domain, headers, body=body)
-    if rcode == 200:
-        try:
-            rd = json.loads(rtext) or {}
-            if isinstance(rd, dict) and rd.get("code") == 0:
-                log("makeup SUCCESS target=%s RAW: %s" % (d, rtext))
-                _MAKEUP_DONE_DATE = today
-                return
-        except Exception:
-            pass
-        log("makeup POST 200 but code!=0 target=%s RAW: %s" % (d, rtext))
-        return
-    if rcode == 400 and "no makeup needed" in (rtext or ""):
-        _note("makeup", "skipped", "already active/made up")
-        return
-    log("makeup POST failed target=%s code=%s RAW: %s" % (d, rcode, rtext))
+    for d in dates:
+        if balance <= 0:
+            _note("makeup", "skipped", "card balance exhausted")
+            break
+        body = json.dumps({"target_date": d}).encode("utf-8")
+        rcode, rtext = post(base + "/activity/growth/makeup-cards/use",
+                            token, uid, domain, headers, body=body)
+        if rcode == 200:
+            try:
+                rd = json.loads(rtext) or {}
+                if isinstance(rd, dict) and rd.get("code") == 0:
+                    log("makeup SUCCESS target=%s RAW: %s" % (d, rtext))
+                    _MAKEUP_DONE_DATE = today
+                    balance -= 1  # 本地递减，防超发（服务端为最终权威）
+                    continue
+            except Exception:
+                pass
+            log("makeup POST 200 but code!=0 target=%s RAW: %s" % (d, rtext))
+            break
+        if rcode == 400 and "no makeup needed" in (rtext or ""):
+            _note("makeup", "skipped", "already active/made up")
+            continue
+        log("makeup POST failed target=%s code=%s RAW: %s" % (d, rcode, rtext))
+        break
