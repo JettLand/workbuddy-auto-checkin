@@ -15,7 +15,7 @@ EARLY_RECHECK_MIN = 10  # 早检首次 0 后的复查间隔（分钟）
 _ACTIVITY_RETRY_MAX = 3
 _ACTIVITY_RETRY_COUNT = 0
 _ACTIVITY_CHECKED_DATE = None
-_ACTIVITY_ACTIVE_DATE = None  # 当日巡检判活跃（复查前置信号，独立于 CHECKED_DATE）
+_ACTIVITY_ACTIVE_DATE = None  # 当日判活跃（巡检/早检任一置位；复查前置信号，独立于 CHECKED_DATE）
 _ACTIVITY_LAST_DATE = None
 _EARLY_ACTIVE_DATE = None
 _EARLY_FIRST_ZERO = None
@@ -29,7 +29,7 @@ _REDEEM_RETRY_MAX = 3
 REDEEM_POLL_MIN = 10
 _REDEEM_RETRY_COUNT = 0
 _REDEEM_CHECKED_DATE = None  # 成功/全claimed/abandoned 当日无需再查
-_REDEEM_PENDING_DATE = None  # 早上 pending，留待巡检复查
+_REDEEM_PENDING_DATE = None  # 首查 pending，留待活跃确认复查（早检/巡检）
 _REDEEM_RECHECKED_DATE = None  # 复查已执行（当日不再复查）
 _REDEEM_LAST_DATE = None
 _REDEEM_LAST_ATTEMPT = None
@@ -159,13 +159,15 @@ def _activity_early_tick(cfg, probe=False):
 
     v3.16.0 取消固定窗口：启动后首个 tick 即查，零新增配置。
     与 16:00 常规巡检状态独立——不碰 _ACTIVITY_CHECKED_DATE，巡检当日仍会
-    再查一次，互不干扰。首次查到 0 不急报（对话自动化可能尚未跑完），隔
+    再查一次，互不干扰；但活跃时置 _ACTIVITY_ACTIVE_DATE（v3.16.1），令
+    pending 兑换当轮复查。首次查到 0 不急报（对话自动化可能尚未跑完），隔
     EARLY_RECHECK_MIN 分钟复查仍为 0 才弹窗，抑制误报。
 
     probe=True 时不发弹窗（供机检探针纯逻辑验证），返回值语义不变。
     返回 (done, alerted)：done=当日已出结论，alerted=本次发了告警。
     """
     global _EARLY_ACTIVE_DATE, _EARLY_FIRST_ZERO, _EARLY_LAST_DATE
+    global _ACTIVITY_ACTIVE_DATE
     today = datetime.date.today().isoformat()
     # 跨日先归零（必须在触顶判断之前，复用 _activity_tick 同类 bug 教训）
     if _EARLY_LAST_DATE != today:
@@ -195,6 +197,7 @@ def _activity_early_tick(cfg, probe=False):
                           and score > 0):
         log("activity early -> active (score=%s, probe=%s)" % (score, probe))
         _EARLY_ACTIVE_DATE = today
+        _ACTIVITY_ACTIVE_DATE = today  # 复用巡检复查信号，pending 兑换当轮跟进
         return True, False
     # 零活跃：首次只记时刻不弹窗；复查仍 0 才告警
     if _EARLY_FIRST_ZERO is None:
@@ -429,10 +432,10 @@ def _redeem_tick(cfg):
 
 
 def _redeem_recheck(cfg):
-    """巡检确认活跃后的一次性兑换复查（仅 pending 时触发）。
+    """活跃确认后的一次性兑换复查（仅 pending 时触发；v3.16.1 早检亦可触发）。
 
     与 _redeem_tick 独立机会点：不经 _redeem_due（后者对 pending 短路），
-    只在「早上 pending 且当日巡检判活跃且未复查」时调一次 _redeem_attempt。
+    只在「pending 且当日判活跃（早检或巡检）且未复查」时调一次 _redeem_attempt。
     日期型标记按比对自然失效（跨日归零）；不重试 error。
     """
     global _REDEEM_RECHECKED_DATE, _REDEEM_CHECKED_DATE

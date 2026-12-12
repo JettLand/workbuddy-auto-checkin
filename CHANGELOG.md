@@ -12,6 +12,18 @@
 
 ---
 
+## [3.16.1] — 2026-12-13
+
+**早检活跃信号复用：打通签到后兑换复查时序断层**
+
+- **根因**：v3.16.0 取消窗口后，`_redeem_recheck` 的前置信号 `_ACTIVITY_ACTIVE_DATE` 仅由 16:00 常规巡检 `check_activity` 置位；签到后早检 `_activity_early_tick` 判活跃只置独立的 `_EARLY_ACTIVE_DATE`，两者不通——即使早检查到活跃，pending 兑换仍空等到 16:00 巡检才复查。
+- **修复**：`_activity_early_tick` 活跃分支补 `_ACTIVITY_ACTIVE_DATE = today`（加 global 声明），判据同源（`is_active True` 或 `score>0`）。首轮 tick 顺序为巡检→早检→兑换→复查，置位当轮即被 `_redeem_recheck` 消费，pending 兑换当轮跟进；早检零活跃路径不置位，维持等巡检。
+- **不干扰巡检**：早检仍不碰 `_ACTIVITY_CHECKED_DATE`，16:00 巡检当日照常再查一次；`_redeem_recheck` 靠 `_REDEEM_RECHECKED_DATE` 当日去重，早检触发后巡检不会重复兑换。
+- **文档**：README 版本 v3.16.1，连登/早检两条特性表述同步；growth.py 相关 docstring/注释同步。
+- **验证**：全量编译、逻辑探针（早检置位→复查当轮触发 / 零活跃不触发 / 巡检与早检去重）。
+
+---
+
 ## [3.16.0] — 2026-12-09
 
 **取消兑换/早检固定窗口（机会点时机简化，巡检不动）**
