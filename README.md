@@ -2,7 +2,7 @@
 
 > WorkBuddy 每日积分签到（仅 Windows）：自 v3.0.0 起由独立后台常驻程序执行，不依赖客户端运行、内置签到或自动化任务。
 
-- 版本：**v3.18.0**
+- 版本：**v3.19.0**
 - 许可：**MIT**
 - 平台：Windows 10 / 11
 
@@ -14,7 +14,7 @@
 | --- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 交付  | `host/` 单目录 7 文件：exe + 5 份外置 `.py`（`tray_host` / `payload` / `growth` / `logutil` / `wbcredential`）+ `config.json`，可整体搬迁（含空格与非 ASCII 目录）          |
 | 入口链 | `wb-checkin-host.exe`（只冻结 `boot.py`）→ `config.entry_script`（默认 `tray_host.py`）→ `runpy` 加载 `payload.py` → `runpy init_globals` 注入底座加载 `growth.py` |
-| 时点  | 签到 `checkin_time`=00:05；兑换/早检/拟真激活=当日程序启动后首个 tick 即查（v3.16.0 取消固定窗口）；活跃巡检 `activity_check_time`=16:00。设置页「确认保存」可改，≤60 秒生效                              |
+| 时点  | 签到 `checkin_time`=00:05（设置页「确认保存」可改，≤60 秒生效）；激活→补登↔兑换收敛循环＝每次启动与到点各跑一轮（同一流程）
 | 真相源 | 配置 `host/config.json`；凭证＝本机 DPAPI 缓存＋客户端内存；签到状态＝`checkin-activity-status`；端点＝客户端 `app.asar`                                                       |
 | 权限  | AI 可 commit；**推送由阁主手动**                                                                                                                           |
 
@@ -39,15 +39,13 @@
 | 符号                                                | 语义                                | 文件                         |
 | ------------------------------------------------- | --------------------------------- | -------------------------- |
 | `entry_script` / `required_files`                 | 引导器入口与缺失检查清单                      | `config.json` / `boot.py`  |
-| `SCHEDULE` / `next_run_at(cfg)`                   | 签到时点常量／下次绝对目标时刻（6h 分段睡眠）          | `payload.py`               |
-| `TICK_MODULES`                                    | 巡检/兑换 tick 编排列表（新增模块加一行）          | `payload.py`               |
-| `checkin_time` / `activity_check_time`            | 两时点配置（设置页写盘）                      | `config.json`              |
+| `SCHEDULE` / `next_run_at(cfg)`                   | 签到时点常量／下次绝对目标时刻（60s 分段唤醒）          | `payload.py`               |
+| `TICK_MODULES`                                    | 业务 tick 编排列表（`_activation_tick`→`_settle_tick`）          | `payload.py`               |
+| `checkin_time`                                    | 签到时点配置（设置页写盘）                     | `config.json`              |
 | `_alert`                                          | 统一告警通道（托盘气泡＋置顶模态窗）                | `payload.py`               |
 | `checkin-activity-status`                         | 真实状态端点（幂等判断与缺卡复核）                 | `payload.py`               |
 | `get_identity`                                    | 凭证入口（DPAPI 自解＋内存 JWT 降级）          | `wbcredential.py`          |
-| `_ACTIVITY_ACTIVE_DATE`                           | 巡检确认当日活跃（兑换复查前置）                  | `growth.py`                |
-| `_REDEEM_PENDING_DATE`                            | 早查 locked/403 的 pending 标记（仅此时复查） | `growth.py`                |
-| `EARLY_RECHECK_MIN`                              | 早检首次 0 后的复查间隔（10 分钟）                | `growth.py`                |
+| `_settle_tick` / `SETTLE_MAX_ROUNDS`              | 补登↔兑换收敛循环入口／轮次上限（8）             | `growth.py`                |
 | `_ACTIVATION_DONE_DATE` / `_activation_tick`     | 拟真激活当日完成标记／三段式激活机会点            | `growth.py`                |
 | `_LAST_TRIM_DATE` / `trim_logs`                   | 跨天裁剪触发标记／30 自然日裁剪                 | `logutil.py`               |
 
@@ -61,17 +59,16 @@ v2.4.1 及之前读取本机明文登录态 `workbuddy-desktop.info` 取令牌�
 
 ## 特性
 
-- **独立常驻（无控制台）**：自建 GUI 主窗口（标题 `WorkBuddy 自动签到`）内嵌三标签页（`当前信息`＝本次输出、`历史信息`＝此前日志，每 2 秒刷新；`设置`＝查看/修改两时点，仅点「确认保存」写盘）＋系统托盘（悬浮显示程序名）。右上角 X 仅隐藏窗口到托盘，退出须走托盘菜单；菜单首项「开机自启动」勾选项（写 HKCU Run 值 `WorkBuddyCheckin`，无需管理员权限），其后「还原窗口」/「缩小到托盘」/「退出程序」。
+- **独立常驻（无控制台）**：自建 GUI 主窗口（标题 `WorkBuddy 自动签到`）内嵌三标签页（`当前信息`＝本次输出、`历史信息`＝此前日志，每 2 秒刷新；`设置`＝查看/修改签到时点与 GUI 流水开关，仅点「确认保存」写盘）＋系统托盘（悬浮显示程序名）。右上角 X 仅隐藏窗口到托盘，退出须走托盘菜单；菜单首项「开机自启动」勾选项（写 HKCU Run 值 `WorkBuddyCheckin`，无需管理员权限），其后「还原窗口」/「缩小到托盘」/「退出程序」。
 - **双触发点**：每次启动与签到时点各跑一轮，流程相同——先状态预检（`checkin-activity-status`）：`today_checked_in=true` 幂等短路记 `already`；`data.active` 显式 `false` 当日放弃；预检不可达或未确认时照常发签到请求兜底（HTTP 400 + 业务码 10001 记为 `already (server confirmed)`）。
 - **令牌有效期双检测**：① 服务端有效性——预检复用同一 Bearer 令牌，若所有状态端点均 `401/403` 且无 `200` 判令牌失效、`token_invalid` 并短路不发签到（网络错 `code=0` 不参与，任一 `200` 即有效）；② 到期预警——每轮输出 `login token expiry: <时刻> (N days remaining)`，≤7 天追加日志警告、≤1 天弹窗提醒（各进程内一次），已过期由凭证层硬阻断。全部告警经 `_alert()` 统一派发（托盘气泡＋置顶模态窗，降级为日志不中断）。
 - **凭证双通道（抗加密协议升级）**：主路自解 `$wbEncrypted`（DPAPI 缓存→进程内存取密钥→AES-256-GCM，过期硬阻断，派生密钥经 `CryptProtectData` 按用户加密缓存、客户端关闭也能签到）；**仅主路报协议漂移类错误**（套件/keyId 不符、信封格式变更）时降级——扫客户端内存提明文 JWT（按结构解析、取 `exp` 最大且未过期者，不落盘）。其它失败原样抛出不降级；原 CDP 兜底已于 v3.2.0 退役。
 - **设备令牌直发**：签到 POST 尽力附 `X-Device-Token`——系统 Node 加载客户端 N-API 图灵扩展本地产令牌（约 2 秒，不依赖客户端运行）。客户端 11-20 升级后无令牌签到「当场受理但不入活动日历」（缺卡成因）；不可用时退化为无令牌直发。
 - **缺卡复核告警**：签到后查活动日历（`checkin-activity-status` 真源）是否入账，缺卡间隔重试一次仍缺则弹托盘气泡提醒补签——不会静默缺卡。
-- **当日活跃度巡检**：每日 16:00（可改）查 `today.is_active`，为 0 弹置顶窗提醒完成一次对话点亮活跃地图。令牌/网络错只记日志不误报，接口漂移自动探测备用路径写回 config；有限重试（≤3 次或时点起 2h 窗口）触顶即停；当日未运行则不检不补。
-- **连登奖励自动兑换**：程序启动后首个 tick 即查（v3.16.0 取消固定窗口）。查连登状态，`available` 档位（含第 28 天）自动 redeem，成功后托盘气泡告知。门槛＝连续对话天数 `data.streak.days`（每日对话+1、断链重置；自动任务也算），与签到积分的 `streak_days` 是两套独立字段（详见字段速查表）——早查 `locked`/403 记 pending、当天仅 1 次 GET 不轮询；待活跃确认后复查一次（巡检或签到后早检任一判活跃即触发，v3.16.1 起早检复用复查信号），仍 locked 静默收口。令牌/网络错有限重试（≤3）；当日只查一次，次日再来。兑换不带设备令牌；旧 `redeem_check_time` 键忽略。
-- **签到后活跃度早检**：程序启动后首个 tick 即查活跃地图（v3.16.0 取消固定窗口），尽早发现平台定时对话任务失败——首次 0 不弹窗，隔 10 分钟复查仍 0 才弹，抑制误报。与 16:00 巡检状态独立、互不干扰；查到活跃时复用连登复查信号（v3.16.1），令 pending 兑换当轮跟进，不必等 16:00 巡检。
-- **连登断档自动补登**（v3.17.0；v3.17.1 改为当月全补）：复用活跃地图与连登状态接口，发现当月有活跃断档日（`heatmap.cells[].score=0`）且持有补登卡（`makeup_cards.balance>0`）时，按**最近优先**逐张补登（`POST /activity/growth/makeup-cards/use`），保住连续对话链条。**一轮补完当月所有断档**，受卡余额递减约束（余额耗尽即停）；补登仅限当前自然月（跨月无意义）。写请求不重试、结构异常整段停止不猜测；已补日期 `makeup_dates` 作幂等排除，400 `no makeup needed` 视为正常竞争继续下一张。补登插在兑换前，同轮兑换即读到最新连登天数。只取连登体系字段，不涉及签到缺卡判定（三套体系勿混）。旧「当日上限 1 张」护栏代码未删，仅由开关 `_MAKEUP_DAILY_LIMIT=False` 短路；置 True 即恢复旧行为。
-- **拟真对话激活**（v3.18.0，`activation_enabled` 默认开）：活跃度 `score<=0` 时自主发完整三段式对话点亮当日活跃——建会话 → `chat/completions` 流式读到 `[DONE]`（模型 `hy4flash`）→ `/v2/report` 三类事件上报（`chat_request_send`/`response`/`message_send`，计分关键）；**`score>0` 直接跳过、零请求**（活跃>0 即完成当日登录激活，绝不连续发）。当日成功不再发、失败有限重试≤3、10 分钟节流。走网页端 `www.workbuddy.cn/console` 纯服务端链路（关客户端仍生效；客户端 v2 链路挂本地代理无法脱机复刻）。`activation_force_once` 供一次性强制验证、成功后自动清零。平台侧「每日对话激活」自动化需暂停以免竞争。
+- **连登奖励自动兑换**：并入补登↔兑换收敛循环（见下条），在补登腾出卡空间后兑换 `available` 档位（含第 28 天），成功后托盘气泡告知。门槛＝连续对话天数 `data.streak.days`（每日对话+1、断链重置；自动任务也算），与签到积分的 `streak_days` 是两套独立字段（详见字段速查表）。`locked`＝天数不足留待后续补登解锁或次日；令牌/网络错止循环。兑换不带设备令牌；旧 `redeem_check_time` 键忽略。
+- **连登断档自动补登**（v3.17.0；v3.17.1 改为当月全补）：复用活跃地图与连登状态接口，发现当月有活跃断档日（`heatmap.cells[].score=0`）且持有补登卡（`makeup_cards.balance>0`）时，按**最近优先**逐张补登（`POST /activity/growth/makeup-cards/use`），保住连续对话链条。**一轮补完当月所有断档**，受卡余额递减约束（余额耗尽即停）；补登仅限当前自然月（跨月无意义）。写请求不重试、结构异常整段停止不猜测；已补日期 `makeup_dates` 作幂等排除，400 `no makeup needed` 视为正常竞争继续下一张。补登与兑换并入同一收敛循环，见下条。只取连登体系字段，不涉及签到缺卡判定（三套体系勿混）。旧「当日上限 1 张」护栏代码未删，仅由开关 `_MAKEUP_DAILY_LIMIT=False` 短路；置 True 即恢复旧行为。
+- **补登↔兑换收敛循环**（v3.19.0）：每次启动与到点各跑一轮同一流程——签到 → 拟真激活（`score>0` 跳过）→ `settle` 循环。循环内**先补登**（腾卡空间＋涨连续天数）→ **再兑换**（领卡填入空间），服务端即时更新，下一轮读到最新余额与档位；直到本轮补 0 且兑 0（断档补完/无卡 + 无奖励）、令牌/网络错、或 8 轮上限即止。一个流程内把「补登涨天数→解锁兑换→发卡→再补」正反馈跑到不动点，最大化用卡、避免卡满溢出浪费。写接口靠服务端 `makeup_dates`/`claimed`+`client_token` 幂等保护重入，气球循环后只弹一次。
+- **拟真对话激活**（v3.18.0，`activation_enabled` 默认开）：活跃度 `score<=0` 时自主发完整三段式对话点亮当日活跃——建会话 → `chat/completions` 流式读到 `[DONE]`（模型 `hy4flash`）→ `/v2/report` 三类事件上报（`chat_request_send`/`response`/`message_send`，计分关键）；**`score>0` 直接跳过、零请求**（活跃>0 即完成当日登录激活，绝不连续发）。当日成功不再发、失败不重试（留待下一触发点）。走网页端 `www.workbuddy.cn/console` 纯服务端链路（关客户端仍生效；客户端 v2 链路挂本地代理无法脱机复刻）。`activation_force_once` 供一次性强制验证、成功后自动清零。平台侧「每日对话激活」自动化需暂停以免竞争。
 - **关键成功日志中文**：签到成功／连登兑换成功／补登成功／活跃激活成功均以中文【】标记输出（`【签到成功】…`、`【连登奖励兑换成功】…`、`【补登成功】…`、`【活跃度激活成功】…`），便于从英文流水中一眼区分；显式传 tag 保证归到正确 `[tag]`，RAW 原文照常保留。
 - **签到成功提示**：HTTP 200 首签/重试成功输出 `【签到成功】积分 +N，连续签到 M 天` 并弹信息气泡「今日积分 +N，连续签到 M 天」；`already` 不弹泡。
 - **网络失败当日重试**：网络异常（`error`）时当日有限重试——间隔 10 分钟×次数（10/20/…/60 分钟，上限 6 次，累计约 3.5 小时）；等待跨下个签到时点时提前让位，全部失败发置顶模态窗，点掉后若过点即自动补签。
@@ -102,16 +99,14 @@ v2.4.1 及之前读取本机明文登录态 `workbuddy-desktop.info` 取令牌�
   │     设备令牌；启动/定时：状态预检 → 幂等短路 → 签到 POST（附设备令牌）
   │     底座（log/get/post/_alert/配置写回）经 runpy init_globals 注入 growth
   │
-  ├─ growth.py  活跃巡检＋拟真激活＋连登补登＋连登兑换＋pending 复查
-  │     巡检 16:00：GET heatmap → 活跃度判定 → 零活跃告警
-  │     激活 启动即查：score<=0 → 建会话→chat流→/v2/report（hy4flash，score>0 跳过）
-  │     补登 启动即查：断档日(score=0)＋补登卡 → 一轮补完当月（余额递减）
-  │     兑换 启动即查：GET streak → available 档位自动 redeem
-  │     pending ＋巡检确认活跃 → 复查一次（仅 pending，每天 1 次 GET）
+  ├─ growth.py  拟真激活＋补登↔兑换收敛循环
+  │     激活 启动/到点：score<=0 → 建会话→chat流→/v2/report（hy4flash，score>0 跳过）
+  │     settle 循环：先补登（腾卡+涨天数）→ 再兑换（领卡）→ 迭代到不动点
+  │     终止：补0且兑0 / 令牌网络错 / 8 轮上限
   │
   └─ logutil.py  日志单一底座（路径/时间戳/追加/30 自然日裁剪，两写入端共用）
         → logs/daemon.log（GUI 实时展示），以 startup / schedule 标签区分
-        等待用绝对目标时刻 next_run_at，仅以 6h 为最长睡眠分段
+        等待用绝对目标时刻 next_run_at，仅以 60s 为最长睡眠分段
 ```
 
 令牌不落盘；落盘的只有经数据保护接口加密的 32 字节派生密钥。
@@ -121,7 +116,7 @@ v2.4.1 及之前读取本机明文登录态 `workbuddy-desktop.info` 取令牌�
 ## 快速开始
 
 1. 确认本机 WorkBuddy 曾正确登录过一次（建立登录态与密钥缓存）。
-2. 确认 `host/` 下 exe 与 `tray_host.py`、`payload.py`、`growth.py`、`logutil.py`、`wbcredential.py`、`config.json` 七个文件齐全，运行 `host/wb-checkin-host.exe`。日志区出现 `daemon started` → `device token ready len=...` → `startup trigger -> already`（当日已签短路）或 `checkin ... -> 200`（成功链）→ `next run at 次日 00:05:00` 即正常。每次启动先查服务端状态，未签才发签到请求，已签幂等跳过。每日巡检时点另做活跃度检测。
+2. 确认 `host/` 下 exe 与 `tray_host.py`、`payload.py`、`growth.py`、`logutil.py`、`wbcredential.py`、`config.json` 七个文件齐全，运行 `host/wb-checkin-host.exe`。日志区出现 `daemon started` → `device token ready len=...` → `startup trigger -> already`（当日已签短路）或 `checkin ... -> 200`（成功链）→ `next run at 次日 00:05:00` 即正常。每次启动先查服务端状态，未签才发签到请求，已签幂等跳过。随后跑激活→补登↔兑换收敛循环。
 3. X 或右键「缩小到托盘」仅隐藏窗口，托盘「还原窗口」唤回；右键菜单＝「开机自启动」（首项）+「还原窗口」/「缩小到托盘」/「退出程序」。Win11 常把新图标收进「隐藏的图标」面板，点任务栏 `^` 展开找带 `WorkBuddy 自动签到` 提示的图标。
 
 **七文件交付契约**：exe 必须与 `tray_host.py`、`payload.py`、`growth.py`、`logutil.py`、`wbcredential.py`、`config.json` **同目录**，缺一即退出码 2 并弹中文清单诊断窗（无控制台下 print 不可见，诊断经系统弹窗呈现）。程序按 `sys.executable`（冻结态）/ `__file__` 动态推导目录，源码无绝对目录；无需调试端口、桌面快捷方式或自动化任务。
@@ -158,8 +153,7 @@ exe 为构筑产物（`host/*.exe` 已被 `.gitignore` 排除）。漏配 `--hid
 | `turing_addon_dir`                                                     | 图灵 N-API 扩展目录（设备令牌源；目录或 node 缺失则退化无令牌）。**自动维护**：失效时从客户端安装根动态发现并写回                               |
 | `turing_channel_id` / `turing_product_name` / `turing_product_version` | 图灵 configure 参数。**自动维护**：取自客户端 `cli/product.json`，升级自动跟随                                        |
 | `checkin_time`                                                         | 签到时点 `HH:MM`（默认 `00:05`）；设置页可改、≤60 秒生效                                                          |
-| `activity_check_time`                                                  | 活跃度巡检时点 `HH:MM`（默认 `16:00`）；同上                                                                  |
-| `activity_paths`                                                       | 活跃度查询 GET 路径候选（默认 `["/activity/growth/heatmap"]`）；漂移时自动探测写回                                     |
+| `activity_paths`                                                       | 活跃度查询 GET 路径候选（默认 `["/activity/growth/heatmap"]`）；补登/激活共用 `_activity_fetch` 读取
 | `activation_enabled`                                                   | 拟真对话激活开关（默认 `true`）；`score<=0` 时发完整三段式点亮当日活跃，`score>0` 跳过                                        |
 | `activation_force_once`                                                | 一次性强制验证开关（默认 `false`）；置 true 忽略 score 判据发一次，成功后自动清零写回                                           |
 
@@ -173,7 +167,7 @@ exe 为构筑产物（`host/*.exe` 已被 `.gitignore` 排除）。漏配 `--hid
 
 | 文件                     | 职责定位（只看这一份即可回答的问题）                                                                 |
 | ---------------------- | -------------------------------------------------------------------------------------------- |
-| `host/logs/daemon.log` | **业务/接口层**：签到结果与 POST 原文、令牌/设备令牌、下次运行时刻、活跃巡检与连登兑换的机会点与决策、异常摘要。GUI「当前信息／历史信息」页实时展示此份 |
+| `host/logs/daemon.log` | **业务/接口层**：签到结果与 POST 原文、令牌/设备令牌、下次运行时刻、激活/补登/兑换收敛循环的机会点与决策、异常摘要。GUI「当前信息／历史信息」页实时展示此份 |
 | `host/logs/host.log`   | **GUI/托盘层**：托盘注册与重建、菜单命令、设置保存、启动/退出、告警通道；GUI 流水默认不记，在「设置」页勾选流水开关并保存才输出 |
 
 **daemon 日志来源标签**（时间戳之后、正文之前的 `[tag]`，集中映射，勿按日志文本反推模块）：
@@ -181,14 +175,13 @@ exe 为构筑产物（`host/*.exe` 已被 `.gitignore` 排除）。漏配 `--hid
 | 标签 | 覆盖 |
 | ---- | ---- |
 | `[checkin]` | 签到 POST / 幂等结果 / 缺卡复核 |
-| `[redeem]` | 连登兑换状态、到账原文、复查等待活跃确认 |
+| `[redeem]` | 连登兑换状态、到账原文（收敛循环内） |
 | `[makeup]` | 连登断档补登：候选取最近、成功原文、无卡/无断档/竞争跳过 |
-| `[activity]` | 活跃巡检、早检；巡检机会点 waiting/skipped |
 | `[activation]` | 拟真对话激活三段式（建会话／chat 流／事件上报）、成功与失败 |
 | `[cred]` | 登录令牌、设备令牌（图灵盾）、凭证来源 |
 | `[sched]` | 启动、下次运行、触发结果、重试、告警通道等调度项 |
 
-**机会点决策日志**（判断「今天到底查没查」）：巡检因窗口未到或过点未执行时，每天最多记一条 `[activity] waiting/skipped (window … , now=…)`，按天按状态去重；巡检后复查等待活跃确认记 `[redeem] waiting (recheck: …)`。兑换/早检自 v3.16.0 取消窗口——启动后首个 tick 即查，当日结论看 `redeem status`／`redeem pending`／`activity early -> active|ZERO`，不再有 waiting/skipped。若某天完全没有 `[redeem]`/`[activity]` 结论行，核对程序当日是否启动过；巡检窗口为 `activity_check_time`（默认 16:00–18:00）。签到后兑换成功会额外记一行 `redeem … RAW:` 完整响应原文，用于核对到账字段名。
+**机会点决策日志**（判断「今天到底查没查」）：每次启动与到点各跑一轮同一流程，结论看 `daemon.log` 的 `startup trigger`／`schedule trigger` 与 `settle round N: made=X granted=Y kind=Z`、`settle converged at round N (no progress)`（本轮补 0 兑 0 正常收敛）、`settle done: made=X granted=Y`。若某天完全没有 `[redeem]`/`[activation]`/`settle` 结论行，核对程序当日是否启动过。兑换成功会额外记一行 `redeem … RAW:` 完整响应原文，用于核对到账字段名。
 
 两份日志每天首次 daemon 写入时裁剪至最近 30 自然日（历史 `T` 分隔归一为空格、tmp 原子替换）。**GUI 流水调试**：切到「设置」页勾选「记录 GUI 流水日志（排障用）」并点「确认保存」，`host.log` 当次运行即恢复 `layout`／`tray cb`／`menu items`／`find-*` 等逐条流水（无需重启）；排障结束取消勾选再保存即停。该开关落在 `config.host_verbose`，设置页切页时回填当前状态。
 
@@ -198,8 +191,8 @@ exe 为构筑产物（`host/*.exe` 已被 `.gitignore` 排除）。漏配 `--hid
 | 搬迁后无法启动 / 弹「启动失败」          | exe、config 及配置所列入口与必需文件须同目录；诊断窗按清单动态列缺失文件与当前目录（退出码 2），配置损坏或入口名含 `../` 同样明确报错                                                                                                  |
 | 主窗口日志区空白                   | 确认 `payload.py` 与 exe 同目录且未损坏；日志在 `logs/daemon.log`，首次签到前可能尚未生成                                                                                                               |
 | 托盘残留失效图标                   | 壳退出分支 `NIM_DELETE` 须为官方值 `2`；误写 `1` 实为 `NIM_MODIFY`，只改不删（`os._exit(0)` 掩盖）                                                                                                    |
-| 到点未签到 / 时点不符               | 签到取 `config.checkin_time`，`next_run_at(cfg)` 返回绝对时刻，`next run at` 精确到配置的 `时:分:00`；巡检取 `config.activity_check_time`                                                            |
-| 今天兑换／巡检没跑                   | 查 `daemon.log` 的 `[redeem]`/`[activity]` 行：兑换/早检看当日是否有 `redeem status`／`activity early ->` 结论（v3.16.0 起启动即查，无结论＝程序当日未运行到 tick）；巡检有 `waiting/skipped (window …, now=…)` 即因窗口未到或过点未补，窗口为 `activity_check_time`（16:00–18:00），过点不补属既有边界                              |
+| 到点未签到 / 时点不符               | 签到取 `config.checkin_time`，`next_run_at(cfg)` 返回绝对时刻，`next run at` 精确到配置的 `时:分:00` |
+| 今天兑换／补登没跑                   | 查 `daemon.log` 的 `settle` 行：当日应有 `settle round N` 与 `settle converged`/`settle done`；无则程序当日未运行到 tick（启动或到点）。`made=0 granted=0` 即无断档可补、无档位可兑 |
 | 托盘右键无菜单                    | 先确认点的是溢出面板里带 `WorkBuddy 自动签到` 提示的图标；壳须真实顶层窗口注册、`NIF_MESSAGE`、`NOTIFYICON_VERSION_4`，并处理 `WM_CONTEXTMENU` / `WM_RBUTTONUP`；查 `host.log`                                        |
 | 悬浮图标不显示程序名                 | `NOTIFYICON_VERSION_4` 下标准 tooltip 被抑制，`uFlags` 须带 `NIF_SHOWTIP`（0x80）                                                                                                        |
 | `auth_failed`              | 签到 POST 被 401/403 拒绝；运行并登录一次客户端刷新登录态与缓存                                                                                                                                       |
@@ -235,7 +228,7 @@ workbuddy-auto-checkin/
     ├── tray_host.py           # GUI 主窗口壳 + 托盘 + 告警/成功通知（外置）
     ├── wbcredential.py        # 凭证双通道 + 密钥缓存（外置）
     ├── payload.py             # 签到业务 + 设备令牌 + 缺卡复核 + 调度编排（外置）
-    ├── growth.py              # 活跃巡检 + 连登补登 + 连登兑换 + pending 复查（外置，payload 注入底座加载）
+    ├── growth.py              # 拟真激活 + 补登↔兑换收敛循环（外置，payload 注入底座加载）
     ├── logutil.py             # 日志单一底座 + 30 自然日裁剪（外置，两写入端共用）
     ├── build.py               # 一键重打包脚本（图标随包，exe 产出本目录）
     └── wb-checkin-host.exe    # gitignored 构筑产物，与外置脚本同目录即交付

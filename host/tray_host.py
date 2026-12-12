@@ -161,10 +161,8 @@ GUI_EDIT_SEARCH = 2004
 GUI_ACCEL_FIND = 2005  # Ctrl+F 加速键命令 ID
 # 设置页（第三页）控件 ID——避开检索浮层 2001~2005
 GUI_EDIT_CHECKIN_TIME = 2006   # 签到时间输入框
-GUI_EDIT_ACTIVITY_TIME = 2007  # 活跃度巡检时间输入框
 GUI_BTN_SAVE = 2008            # 确认保存按钮
 GUI_LBL_CHECKIN_TIME = 2009    # 签到时间文字标签
-GUI_LBL_ACTIVITY_TIME = 2010   # 巡检时间文字标签
 GUI_CHK_VERBOSE = 2011         # GUI 流水日志开关勾选框
 BS_AUTOCHECKBOX = 0x3
 BM_GETCHECK = 0xF0
@@ -225,8 +223,8 @@ WM_TASKBAR_CREATED = U.RegisterWindowMessageW("TaskbarCreated")
 
 _state = {"nid": None, "gui": None, "tab": None,
           "edit_cur": None, "edit_hist": None,
-          "edit_checkin": None, "edit_activity": None, "btn_save": None,
-          "lbl_checkin": None, "lbl_activity": None, "chk_verbose": None,
+          "edit_checkin": None, "btn_save": None,
+          "lbl_checkin": None, "chk_verbose": None,
           "search": None, "btn_next": None, "btn_prev": None,
           "btn_close": None, "hint": None, "hint_popup": None,
           "hfont_tab": None, "search_prev": None,
@@ -555,8 +553,8 @@ def _show_tab():
         U.ShowWindow(_state["edit_cur"], SW_SHOW if idx == 0 else SW_HIDE)
     if _state["edit_hist"]:
         U.ShowWindow(_state["edit_hist"], SW_SHOW if idx == 1 else SW_HIDE)
-    for k in ("edit_checkin", "edit_activity", "btn_save",
-              "lbl_checkin", "lbl_activity", "chk_verbose"):
+    for k in ("edit_checkin", "btn_save",
+              "lbl_checkin", "chk_verbose"):
         if _state.get(k):
             U.ShowWindow(_state[k], SW_SHOW if idx == 2 else SW_HIDE)
     if idx == 2:
@@ -620,31 +618,29 @@ def _layout():
     # 设置页控件布局（idx==2 才显示，其余页隐藏不占位）：
     # 每行「文字标签 + 输入框」成组、整体水平居中；「确认保存」按钮
     # 单独一行水平居中且下置；整块在内容区内垂直居中，随窗口自适应。
-    if _state.get("edit_checkin") and _state.get("edit_activity"):
+    if _state.get("edit_checkin"):
         cw2 = r.right - r.left
         ch2 = r.bottom - r.top
         lw, iw, gap, ih = 100, 96, 12, 26  # 标签宽 / 输入框宽 / 间距 / 控件高
         group_w = lw + gap + iw
         gx = r.left + (cw2 - group_w) // 2  # 每组水平居中起点
-        row_step = ih + m * 5               # 两行纵向间距
+        row_step = ih + m * 5               # 行纵向间距
         chk_w = 240                         # 勾选框宽（雅黑下该标签文字约 208px＋方框与间距）
         btn_gap = m * 8                     # 按钮与最后一行的间距（下置）
-        block_h = row_step * 2 + ih + btn_gap + ih
+        block_h = row_step + ih + btn_gap + ih
         y0 = r.top + max(m * 2, (ch2 - block_h) // 2) + bar_h
-        for lbl, edt, ry in (
-                ("lbl_checkin", "edit_checkin", y0),
-                ("lbl_activity", "edit_activity", y0 + row_step)):
-            if _state.get(lbl):
-                U.MoveWindow(_state[lbl], gx, ry, lw, ih, True)
-            U.MoveWindow(_state[edt], gx + lw + gap, ry, iw, ih, True)
+        lbl, edt, ry = "lbl_checkin", "edit_checkin", y0
+        if _state.get(lbl):
+            U.MoveWindow(_state[lbl], gx, ry, lw, ih, True)
+        U.MoveWindow(_state[edt], gx + lw + gap, ry, iw, ih, True)
         if _state.get("chk_verbose"):
             U.MoveWindow(_state["chk_verbose"], gx,
-                         y0 + row_step * 2, chk_w, ih, True)
+                         y0 + row_step, chk_w, ih, True)
         if _state.get("btn_save"):
             bw = 120
             bx = r.left + (cw2 - bw) // 2
             U.MoveWindow(_state["btn_save"], bx,
-                         y0 + row_step * 2 + ih + btn_gap, bw, ih, True)
+                         y0 + row_step + ih + btn_gap, bw, ih, True)
 
 
 def _restore():
@@ -676,7 +672,7 @@ def _bubble(title, text, warn):
 def _notify(title, text):
     """缺卡告警双通道：托盘气泡（约 10 秒自消）+ 置顶模态弹窗（不点不消失）。
 
-    弹窗阻塞 payload 线程直到点击；期间 16:00 巡检 / 00:10 兑换 / 早检 tick
+    弹窗阻塞 payload 线程直到点击；期间激活/补登/兑换收敛 tick
     暂停（同一 payload 线程串行），但告警内容多为重复提醒、点击后恢复，
     GUI 消息循环在独立线程仍响应。属已知权衡——不改造为 GUI 线程弹窗以
     避免新消息处理与回调异常风险（WNDPROC 异常吞没教训）。
@@ -933,7 +929,7 @@ def _config_path():
 
 
 def _settings_load():
-    """读 config 的签到/巡检时间填设置页输入框；缺字段回落默认值。
+    """读 config 的签到时间填设置页输入框；缺字段回落默认值。
 
     仅在切到设置页时调用——不覆盖用户输入（输入/失焦/切页均不写盘，
     只有点「确认保存」才落盘）。
@@ -942,12 +938,11 @@ def _settings_load():
         with open(_config_path(), "r", encoding="utf-8-sig") as f:
             cfg = json.load(f)
         ct = cfg.get("checkin_time") or "00:05"
-        at = cfg.get("activity_check_time") or "16:00"
         verbose = bool(cfg.get("host_verbose"))
     except (OSError, ValueError) as e:
         _host_log("settings load failed: %s" % e)
-        ct, at, verbose = "00:05", "16:00", False
-    for h, val in (("edit_checkin", ct), ("edit_activity", at)):
+        ct, verbose = "00:05", False
+    for h, val in (("edit_checkin", ct),):
         if _state.get(h):
             U.SetWindowTextW(_state[h], val)
     if _state.get("chk_verbose"):
@@ -956,12 +951,11 @@ def _settings_load():
 
 
 def _settings_save():
-    """「确认保存」按钮唯一写盘入口：校验 HH:MM → 原子写回两个时间键
+    """「确认保存」按钮唯一写盘入口：校验 HH:MM → 原子写回签到时间键
     与 GUI 流水开关；非法时间置顶提示且不写盘（保留输入供修改）。
     """
     vals = {}
-    for key, h in (("checkin_time", "edit_checkin"),
-                   ("activity_check_time", "edit_activity")):
+    for key, h in (("checkin_time", "edit_checkin"),):
         if not _state.get(h):
             return
         buf = ctypes.create_unicode_buffer(64)
@@ -1269,24 +1263,16 @@ def _create_gui(inst, hicon):
         item.pszText = ctypes.cast(buf, w.LPWSTR)
         item.cchTextMax = len(name) + 1
         U.SendMessageW(tab, TCM_INSERTITEMW, idx, ctypes.addressof(item))
-    # 设置页（第三页）控件：两个可编辑时间输入框 + 「确认保存」按钮。
+    # 设置页（第三页）控件：签到时间输入框 + GUI 流水开关 + 「确认保存」按钮。
     # 与日志 EDIT 一样不加 WS_CLIPSIBLINGS（本窗口 z 序反常，见上方注释）。
     lbl_checkin = U.CreateWindowExW(0, "STATIC", "签到时间：",
                                     WS_CHILD | SS_CENTERIMAGE,
                                     0, 0, 0, 0, gui,
                                     GUI_LBL_CHECKIN_TIME, inst, None)
-    lbl_activity = U.CreateWindowExW(0, "STATIC", "巡检时间：",
-                                     WS_CHILD | SS_CENTERIMAGE,
-                                     0, 0, 0, 0, gui,
-                                     GUI_LBL_ACTIVITY_TIME, inst, None)
     edit_checkin = U.CreateWindowExW(WS_EX_CLIENTEDGE, "EDIT", None,
                                      WS_CHILD | ES_AUTOHSCROLL,
                                      0, 0, 0, 0, gui,
                                      GUI_EDIT_CHECKIN_TIME, inst, None)
-    edit_activity = U.CreateWindowExW(WS_EX_CLIENTEDGE, "EDIT", None,
-                                      WS_CHILD | ES_AUTOHSCROLL,
-                                      0, 0, 0, 0, gui,
-                                      GUI_EDIT_ACTIVITY_TIME, inst, None)
     chk_verbose = U.CreateWindowExW(0, "BUTTON", "记录 GUI 流水日志（排障用）",
                                     WS_CHILD | BS_AUTOCHECKBOX,
                                     0, 0, 0, 0, gui, GUI_CHK_VERBOSE, inst, None)
@@ -1295,9 +1281,7 @@ def _create_gui(inst, hicon):
                                  0, 0, 0, 0, gui, GUI_BTN_SAVE, inst, None)
     _state["chk_verbose"] = chk_verbose
     _state["lbl_checkin"] = lbl_checkin
-    _state["lbl_activity"] = lbl_activity
     _state["edit_checkin"] = edit_checkin
-    _state["edit_activity"] = edit_activity
     _state["btn_save"] = btn_save
     # 检索浮层（记事本样式，默认隐藏不占空间）：Ctrl+F 唤出、Esc/× 关闭、
     # ↓/↑ 上下查找、回车即向下查找（回车/Esc 经子类化处理）
@@ -1347,9 +1331,9 @@ def _create_gui(inst, hicon):
     U.SendMessageW(search, WM_SETFONT, hfont_tab, 1)
     for b in (btn_next, btn_prev, btn_close, btn_save, chk_verbose):
         U.SendMessageW(b, WM_SETFONT, hfont_tab, 1)
-    for e in (edit_checkin, edit_activity):
+    for e in (edit_checkin,):
         U.SendMessageW(e, WM_SETFONT, hfont_tab, 1)
-    for lbl in (lbl_checkin, lbl_activity):
+    for lbl in (lbl_checkin,):
         U.SendMessageW(lbl, WM_SETFONT, hfont_tab, 1)
     U.SendMessageW(hint, WM_SETFONT, hfont_tab, 1)
     _state["hfont_tab"] = hfont_tab  # 提示气泡测量文本宽度用

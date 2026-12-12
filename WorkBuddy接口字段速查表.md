@@ -49,7 +49,7 @@
 | 签到幂等预检 | `payload.py::run_once` | `today_checked_in is True`（**单条件**）→ `already` |
 | 签到成功日志/气泡 | `payload.py::_announce_success` | `data.streak_days`（连续**签到**） |
 | 缺卡复核 | `payload.py::verify_checkin` | `today_checked_in is True and today_credit > 0`（**双条件**）；`checkin_dates` 恒 null 已弃用 |
-| 活跃巡检 | `growth.py::check_activity` | `data.today.is_active`，缺失降级 `score>0` |
+| 活跃度判定（激活/补登共用） | `growth.py::_activity_fetch` | `data.today.is_active`，缺失降级 `score>0`（v3.19.0 巡检退役，判据供激活/补登复用） |
 | 连登兑换 | `growth.py::_redeem_attempt` | 源码路径：`data.redemption_status.tier_*_status` + `data.redemption_status.tiers[]`（`_resp_data` 取 `data` 后 `rs.get(...)`）；**不读天数字段** |
 | 连登补登 | `growth.py::_makeup_tick` / `_makeup_candidates` | streak 走 `_streak_fetch(cfg,identity)`、heatmap 走 `_activity_fetch(...,full=True)`（复用、不另写 GET）；断档＝`cells[].score==0` ∧ `start≤day<today` ∧ day∉`streak.makeup_dates`，`start=max(当月初, data.launch_date, 2026-06-17)`；`data.launch_date` 在**顶层**（探测＝2026-06-17）。v3.17.1 一轮补完 `dates[]` 全部（受 `balance` 递减约束），开关 `_MAKEUP_DAILY_LIMIT=False` 短路旧「当日 1 张」拦截（True 恢复）；400 竞争不扣卡继续下一张 |
 | 禁用字段 | `checkin-activity-status` | `data.week_checkin_days` / `data.week_progress`：实时探测为 0 / 全 false，与 `today_checked_in=true`、`streak_days=68` 矛盾，口径不明，**勿用于签到判定** |

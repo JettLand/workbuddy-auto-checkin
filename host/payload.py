@@ -19,12 +19,9 @@ CONFIG_FILE = os.environ.get("WB_CHECKIN_CONFIG") or os.path.join(
     BASE, "config.json")
 SCHEDULE = [(0, 5)]  # checkin_time 解析失败时的兜底默认签到时点
 RETRY_MAX = 6  # 网络类失败当日重试上限；间隔 10min*次数（累计约 3.5h）
-# 活跃度巡检（v3.9.0）：时点可配置、有限自愈、服务端权威判据
 SLEEP_SLICE_S = 60  # 主循环分段唤醒周期：时间配置改动 ≤60s 生效
-# 签到后活跃度早检（v3.11.0）：确认定时对话任务是否成功点亮，独立于 16:00 巡检
 _EXPIRY_WARNED = False  # 登录令牌到期弹窗的进程内去重标记
 _EXPIRY_LOG_WARNED = False  # 登录令牌到期日志警告的进程内去重标记
-# 连登奖励自动兑换（v3.10.0）：延迟窗口 + pending 不计数 + 有限重试
 
 
 # 日志来源前缀（有序，正文前缀匹配）：集中维护，调用点零改动。
@@ -607,6 +604,8 @@ def _run(trigger):
                 _alert("WorkBuddy 自动签到",
                        "今日签到可能未生效（活动日历缺卡），"
                        "请打开客户端确认或使用补签卡。", "verify missing")
+        for tick in TICK_MODULES:  # 机会点统一编排（首启/到点同构）
+            tick(cfg)
     except Exception as e:
         log("%s trigger ERROR %s: %s" % (trigger, type(e).__name__, e))
 
@@ -628,9 +627,7 @@ def _load_growth():
         "_tray_balloon": globals().get("_tray_balloon"),
     }
     ns = runpy.run_path(os.path.join(BASE, "growth.py"), init_globals=injected)
-    return [ns[name] for name in (
-        "_activity_tick", "_activity_early_tick", "_activation_tick",
-        "_makeup_tick", "_redeem_tick", "_redeem_recheck")]
+    return [ns[name] for name in ("_activation_tick", "_settle_tick")]
 
 
 TICK_MODULES = _load_growth()
@@ -654,12 +651,7 @@ def main():
                 cfg = new_cfg
                 break
             cfg = new_cfg
-            for tick in TICK_MODULES:  # 机会点统一编排
-                tick(cfg)
         _run("schedule")
-        _ticks_cfg = _read_config()
-        for tick in TICK_MODULES:
-            tick(_ticks_cfg)
 
 
 if __name__ == "__main__":

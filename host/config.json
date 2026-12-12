@@ -23,7 +23,6 @@
     "Content-Type": "application/json"
   },
   "checkin_time": "00:05",
-  "activity_check_time": "16:00",
   "activation_enabled": true,
   "activation_force_once": false,
   "host_verbose": false,

@@ -4,6 +4,19 @@
 
 ---
 
+## v3.19.0（2026-12-13）
+
+**巡检机制退役 + 调度收敛 + 补登↔兑换收敛循环**
+
+- **缘起**：阁主裁定客户端定时任务不再依赖、巡检机制多余；仅保留首启+定时兜底两触发点且复用同一流程；补登卡有持有上限，先补腾空间再兑领卡避免溢出；补登与兑换做收敛循环跑到不动点。
+- **调度收敛**：`main()` 删两处 `for tick`（60s 唤醒段仅留时点热更新，不再跑 tick）；tick 编排移入 `_run()` 正常路径末尾（token_invalid 弹窗后 return 不跑 tick）；首启与到点完全同构。`TICK_MODULES` 6→2（`_activation_tick`→`_settle_tick`）。
+- **巡检/早检退役**：删 `_activity_tick`/`_activity_early_tick`/`check_activity`/`_activity_rediscover`/`_activity_bounds`/`_activity_due` 及全部配套状态常量；保留 `_activity_fetch`（补登/激活共用底座）。GUI「巡检时间」标签/输入框、`_settings_load`/`_settings_save` 读写、config `activity_check_time` 一并退役（`activity_paths` 保留）。
+- **收敛循环**：新增 `_settle_tick` + `SETTLE_MAX_ROUNDS=8`。每轮先补登（`_makeup_tick` 返回补成功张数）后兑换（`_redeem_attempt` 返回 `(kind, granted)`），服务端即时更新，下一轮读最新余额/档位；终止＝本轮补 0 且兑 0（断档补完/无卡 + 无奖励）／令牌网络错／8 轮上限。写接口靠服务端 `makeup_dates` 与 `claimed`+`client_token` 幂等保护重入，气球循环后只弹一次。
+- **激活单次**：`_activation_tick` 删 retry≤3 与 10min 节流，当日成功靠 `_ACTIVATION_DONE_DATE` 幂等，失败留待下一触发点。整套 pending/recheck 机制（`_REDEEM_*`/`_redeem_due`/`REDEEM_POLL_MIN`）随巡检退役一并清零。
+- **验证**：py_compile 双文件；runpy 注入探针全绿（零产出收敛/级联 2-3 轮/卡耗尽/8 轮上限/error 止循环/气球一次/token_invalid 短路/单 tick 循环）；退役符号零残留、零新增 import；隔离副本真机起 GUI + PIL 抓屏目视（设置页仅签到时间+流水开关+保存按钮，无重叠错位）；冻结 exe 副本实跑对比 daemon.log。
+- **边界**：服务端补登后即时更新天数与档位（阁主确认）；仍 locked 的档位留待次日；版本 v3.19.0（AI 定版）。
+
+---
 ## 勘误（2026-12-08，不改历史条目）
 
 - **v3.13.0 立项旁证用错字段**：原文以「`streak_days=68` 恒配 `is_streak_day=false`」论证「连登与签到独立」，该 `streak_days` 属**签到积分接口**（连续签到天数，每天+1、与对话无关）；连登奖励的门槛实为**连登接口** `data.streak.days`（连续对话天数，每日对话+1、断链重置，2026-12-08 实证＝2，与活跃地图「当前连续登录 2 天」吻合）。两者同名不同义，旁证无效。
