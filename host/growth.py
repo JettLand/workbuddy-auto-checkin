@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""连登奖励兑换 + 当日活跃巡检（v3.13.0 从 payload.py 拆分）。
+"""连登奖励兑换 + 当日活跃巡检 + 连登断档自动补登（v3.13.0 从 payload.py 拆分；v3.17.0 增补登）。
 
 外置模块：由 payload.py 经 runpy.run_path(init_globals=...) 加载一次。
 底座（log/_alert/get/post/_resp_data/_save_config/_parse_hhmm/SCHEDULE/
@@ -33,6 +33,8 @@ _REDEEM_PENDING_DATE = None  # 首查 pending，留待活跃确认复查（早�
 _REDEEM_RECHECKED_DATE = None  # 复查已执行（当日不再复查）
 _REDEEM_LAST_DATE = None
 _REDEEM_LAST_ATTEMPT = None
+_MAKEUP_DONE_DATE = None  # 当日已成功补登（上限 1 张，跨日归零）
+_MAKEUP_LAST_DATE = None  # 补登标记所属日期（用于跨日归零）
 
 # 机会点决策日志：同 (tag, state) 当日只记一条，避免 60s 轮询刷屏。
 _TICK_NOTES = {}
@@ -63,20 +65,28 @@ def _new_client_token():
     return "%s-%s-%s-%s-%s" % (h[0:8], h[8:12], h[12:16], h[16:20], h[20:32])
 
 
-def _activity_fetch(cfg, token, uid, domain, paths, timeout=15):
-    """遍历候选路径取 heatmap data.today。
+def _activity_fetch(cfg, token, uid, domain, paths, timeout=15, full=False):
+    """遍历候选路径取 heatmap 数据。
 
-    返回 (kind, today)：kind='ok' 拿到 today 字典；'auth' 令牌/网络错；
+    返回 (kind, data)：kind='ok' 拿到数据；'auth' 令牌/网络错；
     'missing' 全部路径 404 或字段缺失。三种 kind 供上层分别处置。
+    full=False（默认）时 data=heatmap data.today 字典（原行为，现有 4 处
+    调用零改动）；full=True 时 data=完整 heatmap data（含 cells/today），
+    供补登断档筛选复用，不另写 GET 遍历/漂移逻辑。
     """
     base = (cfg.get("api_base") or "").rstrip("/")
     headers = cfg.get("auth_headers")
     for path in paths:
         code, text = get(base + path, token, uid, domain, headers, timeout)
         if code == 200:
-            today = (_resp_data(text).get("today") or {})
-            if isinstance(today, dict) and today:
-                return "ok", today
+            d = _resp_data(text)
+            if full:
+                if isinstance(d, dict) and ("cells" in d or "today" in d):
+                    return "ok", d
+            else:
+                today = (d.get("today") or {})
+                if isinstance(today, dict) and today:
+                    return "ok", today
         elif code in (401, 403) or code == 0:
             return "auth", None
     return "missing", None
@@ -301,6 +311,21 @@ def _redeem_due(cfg):
     return True
 
 
+def _streak_fetch(cfg, identity):
+    """GET 连登状态 streak，返回 (code, data)。
+
+    供 _redeem_attempt（兑换状态）与 _makeup_tick（补登卡/已补日期）共用，
+    消除重复 GET。code==200 时 data=_resp_data 结果（dict），否则 None。
+    不带 X-Device-Token（红线 4，与现兑换一致）。
+    """
+    token, uid, domain = identity
+    base = (cfg.get("api_base") or "").rstrip("/")
+    headers = cfg.get("auth_headers")
+    code, text = get(base + "/activity/growth/streak",
+                     token, uid, domain, headers)
+    return code, (_resp_data(text) if code == 200 else None)
+
+
 def _redeem_attempt(identity, cfg):
     """查询连登状态并兑换 available 档位，返回 success/pending/error。
 
@@ -310,10 +335,9 @@ def _redeem_attempt(identity, cfg):
     token, uid, domain = identity
     base = (cfg.get("api_base") or "").rstrip("/")
     headers = cfg.get("auth_headers")  # 不带 X-Device-Token（红线 4）
-    code, text = get(base + "/activity/growth/streak",
-                     token, uid, domain, headers)
+    code, sdata = _streak_fetch(cfg, identity)
     if code == 200:
-        rs = (_resp_data(text).get("redemption_status") or {})
+        rs = (sdata.get("redemption_status") or {}) if isinstance(sdata, dict) else {}
         tiers = rs.get("tiers")
         statuses = {k: rs.get(k) for k in (
             "tier_7d_status", "tier_14d_status", "tier_28d_status")}
@@ -459,3 +483,158 @@ def _redeem_recheck(cfg):
     elif kind == "error":
         log("redeem recheck error (no retry)")
     # pending：静默收口，RECHECKED_DATE 已阻止同日复查
+
+
+def _makeup_balance(sdata):
+    """从 streak data 解析补登卡余额（兼容 {balance:N} / 裸数字 / makeup_card_count）。"""
+    if not isinstance(sdata, dict):
+        return 0
+    mc = sdata.get("makeup_cards")
+    if isinstance(mc, dict):
+        v = mc.get("balance")
+    elif isinstance(mc, (int, float)) and not isinstance(mc, bool):
+        v = mc
+    else:
+        v = sdata.get("makeup_card_count")
+    return v if isinstance(v, (int, float)) and not isinstance(v, bool) else 0
+
+
+def _makeup_candidates(streak_body, heatmap_body):
+    """纯函数：从 streak/heatmap data 计算可补断档日列表（最近优先）。
+
+    判据：heatmap cells[].score==0 ∧ start<=day<today ∧ day∉makeup_dates；
+    start = max(当月初, launch_date, 底线 2026-06-17)；today 取服务端 date。
+    结构异常一律抛 ValueError，由 tick 捕获整段停止（不猜测、不误消耗卡片）。
+    """
+    if not isinstance(streak_body, dict) or not isinstance(heatmap_body, dict):
+        raise ValueError("makeup body not dict")
+    today_cell = heatmap_body.get("today")
+    if not isinstance(today_cell, dict):
+        raise ValueError("heatmap today missing")
+    today_str = today_cell.get("date")
+    if not isinstance(today_str, str):
+        raise ValueError("heatmap today.date missing")
+    try:
+        today = datetime.date.fromisoformat(today_str)
+    except Exception:
+        raise ValueError("heatmap today.date invalid: %s" % today_str)
+    cells = heatmap_body.get("cells")
+    if not isinstance(cells, list):
+        raise ValueError("heatmap cells missing")
+    streak = streak_body.get("streak")
+    made = ((streak.get("makeup_dates") or [])
+            if isinstance(streak, dict) else [])
+    if not isinstance(made, list):
+        raise ValueError("makeup_dates not list")
+    made_set = set()
+    for x in made:
+        if isinstance(x, str):
+            try:
+                made_set.add(datetime.date.fromisoformat(x).isoformat())
+            except Exception:
+                made_set.add(x)
+    floor = datetime.date(2026, 6, 17)
+    launch = streak_body.get("launch_date")
+    if launch is None and isinstance(streak, dict):
+        launch = streak.get("launch_date")
+    launch_date = None
+    if launch is not None:
+        try:
+            launch_date = datetime.date.fromisoformat(launch)
+        except Exception:
+            launch_date = None
+    start = max(today.replace(day=1), launch_date or floor, floor)
+    candidates = []
+    seen = set()
+    for c in cells:
+        if not isinstance(c, dict):
+            continue
+        ds = c.get("date")
+        score = c.get("score")
+        if not isinstance(ds, str) or ds in seen:
+            continue
+        seen.add(ds)
+        if isinstance(score, bool) or not isinstance(score, (int, float)):
+            continue
+        if score != 0:
+            continue
+        try:
+            d = datetime.date.fromisoformat(ds)
+        except Exception:
+            continue
+        if not (start <= d < today):
+            continue
+        iso = d.isoformat()
+        if iso in made_set:
+            continue
+        candidates.append(iso)
+    candidates.sort(reverse=True)  # R1 最近优先
+    return candidates
+
+
+def _makeup_tick(cfg):
+    """连登断档自动补登机会点：复用 heatmap/streak GET，当日上限 1 张、写不重试。
+
+    纯计算交 _makeup_candidates；网络/状态/写护栏全在本层。任何结构异常
+    整段停止不猜测；令牌/网络错只记机会点不误判。补登插在兑换前，令
+    同轮兑换读到最新连登天数（跨模块零耦合）。
+    """
+    global _MAKEUP_DONE_DATE, _MAKEUP_LAST_DATE
+    today = datetime.date.today().isoformat()
+    # 跨日归零（必须在当日去重判断之前，复用 redeem/activity 同类 bug 教训）
+    if _MAKEUP_LAST_DATE != today:
+        _MAKEUP_DONE_DATE = None
+        _MAKEUP_LAST_DATE = today
+    if _MAKEUP_DONE_DATE == today:
+        _note("makeup", "skipped", "done today")
+        return
+    try:
+        identity = wbcredential.get_identity()
+    except Exception as e:
+        log("makeup identity ERROR %s: %s" % (type(e).__name__, e))
+        return
+    code, sdata = _streak_fetch(cfg, identity)
+    if code in (401, 403) or code == 0:
+        _note("makeup", "skipped", "token/network")
+        return
+    if code != 200 or not isinstance(sdata, dict):
+        _note("makeup", "skipped", "streak unavailable")
+        return
+    if _makeup_balance(sdata) <= 0:
+        _note("makeup", "skipped", "no card")
+        return
+    token, uid, domain = identity
+    paths = cfg.get("activity_paths") or ["/activity/growth/heatmap"]
+    kind, hdata = _activity_fetch(cfg, token, uid, domain, paths, full=True)
+    if kind != "ok" or not isinstance(hdata, dict):
+        _note("makeup", "skipped", "heatmap unavailable")
+        return
+    try:
+        dates = _makeup_candidates(sdata, hdata)
+    except ValueError as e:
+        log("makeup candidates ERROR %s" % e)
+        return
+    if not dates:
+        _note("makeup", "skipped", "no broken date")
+        return
+    d = dates[0]  # R1 最近优先
+    base = (cfg.get("api_base") or "").rstrip("/")
+    headers = cfg.get("auth_headers")
+    body = json.dumps({"target_date": d}).encode("utf-8")
+    rcode, rtext = post(base + "/activity/growth/makeup-cards/use",
+                        token, uid, domain, headers, body=body)
+    if rcode == 200:
+        try:
+            rd = json.loads(rtext) or {}
+            if isinstance(rd, dict) and rd.get("code") == 0:
+                log("makeup SUCCESS target=%s RAW: %s" % (d, rtext))
+                _MAKEUP_DONE_DATE = today
+                return
+        except Exception:
+            pass
+        log("makeup POST 200 but code!=0 target=%s RAW: %s" % (d, rtext))
+        return
+    if rcode == 400 and "no makeup needed" in (rtext or ""):
+        _note("makeup", "skipped", "already active/made up")
+        return
+    log("makeup POST failed target=%s code=%s RAW: %s" % (d, rcode, rtext))

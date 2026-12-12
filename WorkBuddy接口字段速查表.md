@@ -20,6 +20,9 @@
 | 连登奖励 | `GET /activity/growth/streak` | `data.streak.days` | **连续对话（活跃）天数**＝连登门槛，断链重置（12-06 热力图无活跃，12-07 起重计） | 例：2（会漂移） |
 | 连登奖励 | 同上 | `data.redemption_status.tiers[].credit/energy/cards/chances` | 三档奖励**定义**（已实证）：7d=0/2/1/1，14d=50/3/1/1，28d=150/5/1/1；`cards`＝补登卡、`chances`＝抽奖机会（与 28d 奖内容记载吻合） | 按响应 |
 | 连登奖励 | `POST /activity/growth/redeem` | `data.credit_granted` / `energy_granted` / `cards_granted` / `chances_granted` | **代码在用、响应未实证**：`growth.py::_redeem_attempt` 按此四键记到账日志；2026-12-08 探测三档全 `locked`，未触发写接口。可领档位自动兑换后核对日志（四值出现 `None` 即键名漂移） | 待实证 |
+| 连登补登 | `GET /activity/growth/streak`（同上端点） | `data.makeup_cards` | **补登卡余额**：`{balance:N,max:M}`（社区兼容裸数字 / `makeup_card_count`）；用于断档补登，与签到缺卡无关 | 例：{balance:1,max:4}（探测值） |
+| 连登补登 | 同上 | `data.streak.makeup_dates` | **已补登日期列表**，作幂等排除（候选断档日须 ∉ 此表） | 例：[]（探测值） |
+| 连登补登（写） | `POST /activity/growth/makeup-cards/use` | body `{"target_date":"YYYY-MM-DD"}` | 补登指定断档日：200+code 0 成功；400 `no makeup needed`＝已活跃/已补的正常竞争。**不带设备令牌** | 详见第五节 |
 
 ## 二、连登接口「天数字段」陷阱（重点）
 
@@ -48,6 +51,7 @@
 | 缺卡复核 | `payload.py::verify_checkin` | `today_checked_in is True and today_credit > 0`（**双条件**）；`checkin_dates` 恒 null 已弃用 |
 | 活跃巡检 | `growth.py::check_activity` | `data.today.is_active`，缺失降级 `score>0` |
 | 连登兑换 | `growth.py::_redeem_attempt` | 源码路径：`data.redemption_status.tier_*_status` + `data.redemption_status.tiers[]`（`_resp_data` 取 `data` 后 `rs.get(...)`）；**不读天数字段** |
+| 连登补登 | `growth.py::_makeup_tick` / `_makeup_candidates` | streak 走 `_streak_fetch(cfg,identity)`、heatmap 走 `_activity_fetch(...,full=True)`（复用、不另写 GET）；断档＝`cells[].score==0` ∧ `start≤day<today` ∧ day∉`streak.makeup_dates`，`start=max(当月初, data.launch_date, 2026-06-17)`；`data.launch_date` 在**顶层**（探测＝2026-06-17） |
 | 禁用字段 | `checkin-activity-status` | `data.week_checkin_days` / `data.week_progress`：实时探测为 0 / 全 false，与 `today_checked_in=true`、`streak_days=68` 矛盾，口径不明，**勿用于签到判定** |
 
 ## 四、命名规则与红线
@@ -57,3 +61,21 @@
 - **`next_tier_remaining` ≠ `remaining_days`**：前者是剩余档位数（探测值 2），后者是距下一档天数（探测值 5）；字段名相近，误用会把「还差 5 天」读成「差 2 档」。
 - **签到与状态接口均 POST**，`checkin-status` 是假状态源（全零），真源是 `checkin-activity-status`。
 - 兑换接口**不带** `X-Device-Token`（与签到不同）；`client_token` 每次新生成（复用被幂等去重）。
+
+## 五、连登补登体系（v3.17.0 建档）
+
+**接口取证**：补登写接口不在客户端 asar 5.12.3 内（growth 系端点为云端 H5 调用，本地零命中）；由两个独立开源仓库源码交叉验证一致——`88lin/workbuddy-auto-signin`（`signin.py::_makeup_candidates` / `POST base+"/makeup-cards/use"`）与 `L0NE-6/WorkBuddy-Daily`（`workbuddy_daily.py`，`BASE+"/v2/activity/growth/makeup-cards/use"`）。端点、body、判据、错误码全一致，非单一来源猜测。
+
+| 项 | 内容 | 证据等级 |
+| -- | ---- | -------- |
+| 写端点 | `POST {api_base}/activity/growth/makeup-cards/use`（`api_base` 含 `/v2`，禁重复拼） | ✅ 双仓库交叉一致 |
+| 请求体 | `{"target_date":"YYYY-MM-DD"}` | ✅ 双仓库一致 |
+| 成功判据 | HTTP 200 且响应 `code==0` | ✅ 双仓库一致 |
+| 竞争判据 | HTTP 400 + `date is not broken, no makeup needed`＝该日已活跃或已补，正常，不记失败 | ✅ 双仓库一致 |
+| 补登卡 | `data.makeup_cards`＝`{balance,max}`（探测 `{1,4}`）；兼容裸数字 / `makeup_card_count` | ✅ 只读探测 + 双仓库 |
+| 已补日期 | `data.streak.makeup_dates`（探测 `[]`）→ 候选排除 | ✅ 只读探测 |
+| 断档起点 | `start=max(当月初, data.launch_date, 2026-06-17)`；`launch_date` 位于 **data 顶层**（探测＝2026-06-17，非 streak 内） | ✅ 只读探测 + 双仓库 |
+| 断档判据 | `heatmap.cells[].date` 满足 `start≤day<today` ∧ `score==0` ∧ day∉`makeup_dates`；`today` 取服务端 `data.today.date` | ✅ 双仓库 + 探测字段吻合 |
+| 排序 | `reverse=True`＝**最近优先**（本轮裁定；社区同款，尽快恢复当前连登） | ✅ 双仓库一致 |
+
+**与连登段交叉引用**：补登卡来自连登三档奖励定义的 `cards` 字段（见第一节连登行）；补登改变连续对话天数，故程序把补登 tick 插在兑换 tick **之前**，同轮兑换即读到最新解锁状态。补登**不涉及**签到积分体系的 `streak_days` / `checkin-activity-status` 缺卡字段（三套体系勿混）。程序取值约定见第三节 `growth.py::_makeup_tick` 行。

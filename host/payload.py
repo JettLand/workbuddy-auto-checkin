@@ -31,7 +31,7 @@ _EXPIRY_LOG_WARNED = False  # 登录令牌到期日志警告的进程内去重�
 # 用前缀而非子串：alert 正文含 "(activity zero)" 也不误归 activity。
 _TAG_RULES = (
     ("checkin", "checkin"), ("verify", "checkin"),
-    ("redeem", "redeem"), ("activity", "activity"),
+    ("redeem", "redeem"), ("makeup", "makeup"), ("activity", "activity"),
     ("turing", "cred"), ("device token", "cred"), ("identity", "cred"),
     ("login token", "cred"), ("token", "cred"),
     ("daemon started", "sched"),
@@ -599,8 +599,8 @@ def _load_growth():
     }
     ns = runpy.run_path(os.path.join(BASE, "growth.py"), init_globals=injected)
     return [ns[name] for name in (
-        "_activity_tick", "_activity_early_tick", "_redeem_tick",
-        "_redeem_recheck")]
+        "_activity_tick", "_activity_early_tick", "_makeup_tick",
+        "_redeem_tick", "_redeem_recheck")]
 
 
 TICK_MODULES = _load_growth()

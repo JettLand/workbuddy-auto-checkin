@@ -12,6 +12,20 @@
 
 ---
 
+## [3.17.0] — 2026-12-13
+
+**新增连登断档自动补登（最近优先、当日 1 张、写不重试）**
+
+- **功能**：每轮机会点 tick 复用活跃地图与连登状态接口，发现当月存在活跃断档日（`heatmap.cells[].score==0` ∧ 当月初≤日<今天 ∧ 日∉`streak.makeup_dates`）且持有补登卡（`makeup_cards.balance>0`）时，自动 `POST /activity/growth/makeup-cards/use`，body `{"target_date":"YYYY-MM-DD"}`，补登**最近**的一个断档日，保住连续对话链条。
+- **接口取证**：客户端 asar 5.12.3 内 growth 系端点零命中（云端 H5 调用），改从两个同类开源仓库源码交叉验证——`88lin/workbuddy-auto-signin`、`L0NE-6/WorkBuddy-Daily` 端点/body/判据/错误码全一致；我方 `api_base` 已含 `/v2`，端点锚定 `base + "/activity/growth/makeup-cards/use"`（禁重复拼 v2）。只读 GET 实证 `launch_date=2026-06-17` 位于 data 顶层、`makeup_cards={balance:1,max:4}`、`streak.makeup_dates=[]`。
+- **护栏**：当日上限 1 张（`_MAKEUP_DONE_DATE` 去重、跨日归零；三个 tick 时点都跑但当天只补一次，防 60s 轮询快速耗尽卡片）；写请求不重试；结构异常（日期/字段/类型）整段停止不猜测；401/403/0 只记机会点不误判；400 `no makeup needed` 视为正常竞争不记失败。补登插在兑换前，同轮兑换读到最新连登天数。
+- **归一化收敛**：`_activity_fetch` 加 `full=False`（`full=True` 返回完整 heatmap data 含 cells；现有 4 处调用零改动）；抽 `_streak_fetch(cfg,identity)` 供兑换与补登共用，兑换等价重构；断档筛选为纯函数 `_makeup_candidates`（可单测），网络/状态/写护栏全在 tick 层。零新增 import，免重打包。
+- **不范围**：签到主流程、托盘 GUI、连登兑换现有逻辑、活跃巡检现有逻辑、配置与打包零改动；不引入签到缺卡字段（三套体系勿混）。
+- **文档**：README 版本 v3.17.0，新增补登特性/架构图/日志标签 `[makeup]`；速查表建档补登端点与字段（独立动作）。
+- **验证**：双文件 py_compile；9 条逻辑探针全绿（最近优先/当日去重/跨日归零/无卡无候选401不写/400竞争/已补排除/launch缺失降级/full参数行为不变/redeem 等价回归）；生产文件回源后复跑全绿；冻结安全/端点/红线静态门禁通过。
+
+---
+
 ## [3.16.1] — 2026-12-13
 
 **早检活跃信号复用：打通签到后兑换复查时序断层**
