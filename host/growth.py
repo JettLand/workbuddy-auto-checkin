@@ -41,10 +41,14 @@ _MAKEUP_DAILY_LIMIT = False  # v3.17.1：False=取消"当日 1 张"拦截，一�
 _TICK_NOTES = {}
 
 
-def _note(tag, state, detail):
-    """记一条机会点跳过/等待日志（按天按状态去重，跨日自动失效）。"""
+def _note(tag, state, detail, by_detail=False):
+    """记一条机会点跳过/等待日志（按天按状态去重，跨日自动失效）。
+
+    by_detail=True 时去重键纳入 detail，使同一 (tag,state) 下不同原因各记
+    一条（如补登 skipped 区分「无需补登」与「卡耗尽」），且仍按天去重不刷屏。
+    """
     today = datetime.date.today().isoformat()
-    key = (tag, state)
+    key = (tag, state, detail) if by_detail else (tag, state)
     if _TICK_NOTES.get(key) == today:
         return
     _TICK_NOTES[key] = today
@@ -588,7 +592,7 @@ def _makeup_tick(cfg):
         _MAKEUP_DONE_DATE = None
         _MAKEUP_LAST_DATE = today
     if _MAKEUP_DAILY_LIMIT and _MAKEUP_DONE_DATE == today:
-        _note("makeup", "skipped", "done today")
+        _note("makeup", "skipped", "无需补登", by_detail=True)
         return
     try:
         identity = wbcredential.get_identity()
@@ -597,20 +601,20 @@ def _makeup_tick(cfg):
         return
     code, sdata = _streak_fetch(cfg, identity)
     if code in (401, 403) or code == 0:
-        _note("makeup", "skipped", "token/network")
+        _note("makeup", "skipped", "令牌/网络异常", by_detail=True)
         return
     if code != 200 or not isinstance(sdata, dict):
-        _note("makeup", "skipped", "streak unavailable")
+        _note("makeup", "skipped", "连登状态异常", by_detail=True)
         return
     balance = _makeup_balance(sdata)
     if balance <= 0:
-        _note("makeup", "skipped", "no card")
+        _note("makeup", "skipped", "卡耗尽", by_detail=True)
         return
     token, uid, domain = identity
     paths = cfg.get("activity_paths") or ["/activity/growth/heatmap"]
     kind, hdata = _activity_fetch(cfg, token, uid, domain, paths, full=True)
     if kind != "ok" or not isinstance(hdata, dict):
-        _note("makeup", "skipped", "heatmap unavailable")
+        _note("makeup", "skipped", "活跃日历异常", by_detail=True)
         return
     try:
         dates = _makeup_candidates(sdata, hdata)
@@ -618,7 +622,7 @@ def _makeup_tick(cfg):
         log("makeup candidates ERROR %s" % e)
         return
     if not dates:
-        _note("makeup", "skipped", "no broken date")
+        _note("makeup", "skipped", "无需补登", by_detail=True)
         return
     # v3.17.1：一轮补完当月断档（dates 已按最近优先）；受 balance 递减约束，
     # 余额耗尽即停。单张写不重试：成功/竞争继续下一张，其他失败整段停止。
@@ -626,7 +630,7 @@ def _makeup_tick(cfg):
     headers = cfg.get("auth_headers")
     for d in dates:
         if balance <= 0:
-            _note("makeup", "skipped", "card balance exhausted")
+            _note("makeup", "skipped", "卡耗尽", by_detail=True)
             break
         body = json.dumps({"target_date": d}).encode("utf-8")
         rcode, rtext = post(base + "/activity/growth/makeup-cards/use",
@@ -644,7 +648,7 @@ def _makeup_tick(cfg):
             log("makeup POST 200 but code!=0 target=%s RAW: %s" % (d, rtext))
             break
         if rcode == 400 and "no makeup needed" in (rtext or ""):
-            _note("makeup", "skipped", "already active/made up")
+            _note("makeup", "skipped", "无需补登", by_detail=True)
             continue
         log("makeup POST failed target=%s code=%s RAW: %s" % (d, rcode, rtext))
         break
