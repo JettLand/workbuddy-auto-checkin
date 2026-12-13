@@ -200,7 +200,7 @@ def _turing_params(cfg):
 
     配置有效（addon 目录存在且参数齐）→ 直读；失效/缺失 → 按候选根
     动态发现（cli/product.json 单文件取 channelId/applicationName/
-    genieVersion，addon 同树推导）并原子写回 config.json；发现全败但
+    genieVersion，addon 同树推导）并原子写回 runtime.json；发现全败但
     addon 可用时用配置值/默认值兜底直发；连 addon 都没有则发警告
     弹窗并返回 None。
     """
@@ -259,7 +259,7 @@ def device_token(cfg):
 
     客户端 11-20 升级后签到活动日历按设备令牌事后校验，无令牌的签到
     会"当场受理但不入日历"。参数走缓存式自适应（见 _turing_params）：
-    首次运行动态发现并写入 config.json，后续直读，配置失效自动重拉
+    首次运行动态发现并写入 runtime.json，后续直读，配置失效自动重拉
     更新，全部失败发警告弹窗——源码不含绝对路径，升级免维护。
 
     参数对齐客户端实态（2026-11-23 内存取证）：客户端实时令牌为单段
