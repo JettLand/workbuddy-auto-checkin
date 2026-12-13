@@ -13,6 +13,7 @@
 - **改动**：`growth.py` 13 处、`payload.py` 11 处、`tray_host.py` 17 处（host.log），共 41 处描述性文案；零 import、零结构变更、`daemon started` GUI marker 与所有 `RAW:` 原文、`【成功】` 日志、`_note` 中文 detail 不动。
 - **验证**：py_compile 三文件全绿、全 LF；diff 核对 41 改动行全为日志行、零逻辑污染；tag 一致性探针 24/24（改造前后 `_infer_tag` 归类逐条一致、零 `[misc]` 漂移）；回源三文件 sha256 与副本一致。冻结 exe 隔离副本实跑因全局单实例锁占用未启动（无同名进程但内核对象 ALREADY_EXISTS，未清理内核对象、未碰生产）；本次仅外置脚本文案、零 import/结构变更，冻结加载链路沿用 v3.20.0 结论。
 - **边界**：纯文案收敛、业务行为零变化；推送由阁主手动。
+- **补验（2026-12-13 16:54，阁主令「完成最后的验收动作」）**：冻结 exe 隔离副本实跑**已补做成功**——当时 Mutex `WorkBuddyCheckin` 已被释放（取证：`CreateMutexW` last_error=0、`OpenMutexW` last_error=2，非误判、上轮为短暂占用），8 文件齐全副本限时实跑 22 秒健康运行、stderr 零输出、强杀后 Mutex 已释放。daemon.log 完整走完 `daemon started`→cred→activation→makeup→redeem→settle→`next run` 一轮；方案甲＋新文案冻结态全部正确渲染（`login token expiry: ...（剩余 27.91 天）`、`identity 来源：dpapi`、`turing 参数发现于 ... -> runtime 已更新`、`activation skipped（score=351 当日已活跃）`、`redeem pending（等待活跃度点亮）`、`settle converged at round 1（无进展）`），诊断锚点（`daemon started`/`device token ready`/`trigger ->`/`redeem status: 7d=`/`next run at`）与 `[tag]` 归类零漂移。上条「冻结实跑未启动」为当时真实历史，原样保留，本条为事后补验闭合。
 
 ---
 
