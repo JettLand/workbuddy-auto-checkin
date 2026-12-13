@@ -17,6 +17,8 @@ import logutil
 
 CONFIG_FILE = os.environ.get("WB_CHECKIN_CONFIG") or os.path.join(
     BASE, "config.json")
+RUNTIME_FILE = os.environ.get("WB_CHECKIN_RUNTIME") or os.path.join(
+    os.path.dirname(CONFIG_FILE), "state", "runtime.json")
 SCHEDULE = [(0, 5)]  # checkin_time 解析失败时的兜底默认签到时点
 RETRY_MAX = 6  # 网络类失败当日重试上限；间隔 10min*次数（累计约 3.5h）
 SLEEP_SLICE_S = 60  # 主循环分段唤醒周期：时间配置改动 ≤60s 生效
@@ -76,28 +78,44 @@ def _alert(title, msg, tag):
         log("alert ERROR %s: %s" % (type(e).__name__, e))
 
 
-def _save_config(updates, cfg=None):
-    """原子写回 config 的若干键（tmp+json.dump+os.replace）。
+def _read_cfg():
+    """读静态种子 + 运行时覆盖层（runtime 优先）；坏文件降级不抛异常。"""
+    merged = {}
+    for path in (CONFIG_FILE, RUNTIME_FILE):
+        try:
+            with open(path, "r", encoding="utf-8-sig") as f:
+                data = json.load(f)
+            if isinstance(data, dict):
+                merged.update(data)
+        except (OSError, ValueError):
+            continue
+    return merged
 
-    供设备令牌发现（一次写 4 键，保持原子性）与活跃度路径自探测共用；
-    失败记日志返回 False，不抛异常（两类场景均属"写回失败但主流程可继续"）。
-    cfg 传入时以其内存值为基准合并（设备令牌发现，保留原语义），
-    否则从磁盘重读（活跃度自探测，避免覆盖 GUI 确认保存的并发写入）。
+
+def _save_config(updates, cfg=None):
+    """原子写回运行时覆盖层 state/runtime.json 的若干键（tmp+dump+replace）。
+
+    只写 updates 涉及的键：先读 runtime 现状（缺失/损坏→空 dict）再合并，
+    绝不触碰静态种子 config.json。失败记日志返回 False，不抛异常。
+    cfg 形参保留兼容既有调用签名，不再作为合并基准。
     """
     try:
-        if cfg is not None:
-            merged = dict(cfg)
-        else:
-            with open(CONFIG_FILE, "r", encoding="utf-8-sig") as f:
+        try:
+            with open(RUNTIME_FILE, "r", encoding="utf-8-sig") as f:
                 merged = json.load(f)
+            if not isinstance(merged, dict):
+                merged = {}
+        except (OSError, ValueError):
+            merged = {}
         merged.update(updates)
-        tmp = CONFIG_FILE + ".tmp"
+        os.makedirs(os.path.dirname(RUNTIME_FILE), exist_ok=True)
+        tmp = RUNTIME_FILE + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(merged, f, ensure_ascii=False, indent=2)
-        os.replace(tmp, CONFIG_FILE)
+        os.replace(tmp, RUNTIME_FILE)
         return True
     except (OSError, ValueError) as e:
-        log("config write failed: %s" % e)
+        log("runtime write failed: %s" % e)
         return False
 
 
@@ -219,7 +237,7 @@ def _turing_params(cfg):
                   "turing_product_version": ver}
         # 不传 cfg：从磁盘重读再合并，避免覆盖 GUI「确认保存」并发写入的时点键
         if _save_config(params):
-            log("turing params discovered at %s -> config updated" % root)
+            log("turing params discovered at %s -> runtime updated" % root)
         else:
             log("turing config write failed (discovery at %s)" % root)
         cfg.update(params)
@@ -582,8 +600,7 @@ def _retry_network(cfg):
 
 def _run(trigger):
     try:
-        with open(CONFIG_FILE, "r", encoding="utf-8-sig") as f:
-            cfg = json.load(f)
+        cfg = _read_cfg()
         identity = wbcredential.get_identity()
         result = run_once(cfg, identity)
         log("%s trigger -> %s" % (trigger, result))
@@ -612,9 +629,8 @@ def _run(trigger):
 
 
 def _read_config():
-    """从磁盘重读 config（分段唤醒每轮调用，使 GUI 改时间即时生效）。"""
-    with open(CONFIG_FILE, "r", encoding="utf-8-sig") as f:
-        return json.load(f)
+    """重读合并配置（分段唤醒每轮调用，使 GUI 改时间即时生效）。"""
+    return _read_cfg()
 
 
 def _load_growth():

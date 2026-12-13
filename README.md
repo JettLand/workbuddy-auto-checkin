@@ -2,7 +2,7 @@
 
 > WorkBuddy 每日积分签到（仅 Windows）：自 v3.0.0 起由独立后台常驻程序执行，不依赖客户端运行、内置签到或自动化任务。
 
-- 版本：**v3.19.1**
+- 版本：**v3.20.0**
 - 许可：**MIT**
 - 平台：Windows 10 / 11
 
@@ -15,7 +15,7 @@
 | 交付  | `host/` 单目录 7 文件：exe + 5 份外置 `.py`（`tray_host` / `payload` / `growth` / `logutil` / `wbcredential`）+ `config.json`，可整体搬迁（含空格与非 ASCII 目录）          |
 | 入口链 | `wb-checkin-host.exe`（只冻结 `boot.py`）→ `config.entry_script`（默认 `tray_host.py`）→ `runpy` 加载 `payload.py` → `runpy init_globals` 注入底座加载 `growth.py` |
 | 时点  | 签到 `checkin_time`=00:05（设置页「确认保存」可改，≤60 秒生效）；激活→补登↔兑换收敛循环＝每次启动与到点各跑一轮（同一流程）
-| 真相源 | 配置 `host/config.json`；凭证＝本机 DPAPI 缓存＋客户端内存；签到状态＝`checkin-activity-status`；端点＝客户端 `app.asar`                                                       |
+| 真相源 | 配置＝`host/config.json` 静态种子＋`host/state/runtime.json` 运行时覆盖（后者优先，不入库）；凭证＝本机 DPAPI 缓存＋客户端内存；签到状态＝`checkin-activity-status`；端点＝客户端 `app.asar` |
 | 权限  | AI 可 commit；**推送由阁主手动**                                                                                                                           |
 
 ### 三套体系（勿混）
@@ -41,7 +41,7 @@
 | `entry_script` / `required_files`                 | 引导器入口与缺失检查清单                      | `config.json` / `boot.py`  |
 | `SCHEDULE` / `next_run_at(cfg)`                   | 签到时点常量／下次绝对目标时刻（60s 分段唤醒）          | `payload.py`               |
 | `TICK_MODULES`                                    | 业务 tick 编排列表（`_activation_tick`→`_settle_tick`）          | `payload.py`               |
-| `checkin_time`                                    | 签到时点配置（设置页写盘）                     | `config.json`              |
+| `checkin_time`                                    | 签到时点配置（设置页写盘）                     | `state/runtime.json`       |
 | `_alert`                                          | 统一告警通道（托盘气泡＋置顶模态窗）                | `payload.py`               |
 | `checkin-activity-status`                         | 真实状态端点（幂等判断与缺卡复核）                 | `payload.py`               |
 | `get_identity`                                    | 凭证入口（DPAPI 自解＋内存 JWT 降级）          | `wbcredential.py`          |
@@ -68,7 +68,7 @@ v2.4.1 及之前读取本机明文登录态 `workbuddy-desktop.info` 取令牌�
 - **连登奖励自动兑换**：并入补登↔兑换收敛循环（见下条），在补登腾出卡空间后兑换 `available` 档位（含第 28 天），成功后托盘气泡告知。门槛＝连续对话天数 `data.streak.days`（每日对话+1、断链重置；自动任务也算），与签到积分的 `streak_days` 是两套独立字段（详见字段速查表）。`locked`＝天数不足留待后续补登解锁或次日；令牌/网络错止循环。兑换不带设备令牌；旧 `redeem_check_time` 键忽略。
 - **连登断档自动补登**（v3.17.0；v3.17.1 改为当月全补）：复用活跃地图与连登状态接口，发现当月有活跃断档日（`heatmap.cells[].score=0`）且持有补登卡（`makeup_cards.balance>0`）时，按**最近优先**逐张补登（`POST /activity/growth/makeup-cards/use`），保住连续对话链条。**一轮补完当月所有断档**，受卡余额递减约束（余额耗尽即停）；补登仅限当前自然月（跨月无意义）。写请求不重试、结构异常整段停止不猜测；已补日期 `makeup_dates` 作幂等排除，400 `no makeup needed` 视为正常竞争继续下一张。补登与兑换并入同一收敛循环，见下条。只取连登体系字段，不涉及签到缺卡判定（三套体系勿混）。旧「当日上限 1 张」护栏代码未删，仅由开关 `_MAKEUP_DAILY_LIMIT=False` 短路；置 True 即恢复旧行为。
 - **补登↔兑换收敛循环**（v3.19.0）：每次启动与到点各跑一轮同一流程——签到 → 拟真激活（`score>0` 跳过）→ `settle` 循环。循环内**先补登**（腾卡空间＋涨连续天数）→ **再兑换**（领卡填入空间），服务端即时更新，下一轮读到最新余额与档位；直到本轮补 0 且兑 0（断档补完/无卡 + 无奖励）、令牌/网络错、或 8 轮上限即止。一个流程内把「补登涨天数→解锁兑换→发卡→再补」正反馈跑到不动点，最大化用卡、避免卡满溢出浪费。写接口靠服务端 `makeup_dates`/`claimed`+`client_token` 幂等保护重入，气球循环后只弹一次。
-- **拟真对话激活**（v3.18.0，`activation_enabled` 默认开）：活跃度 `score<=0` 时自主发完整三段式对话点亮当日活跃——建会话 → `chat/completions` 流式读到 `[DONE]`（模型 `hy4flash`）→ `/v2/report` 三类事件上报（`chat_request_send`/`response`/`message_send`，计分关键）；**`score>0` 直接跳过、零请求**（活跃>0 即完成当日登录激活，绝不连续发）。当日成功不再发、失败不重试（留待下一触发点）。走网页端 `www.workbuddy.cn/console` 纯服务端链路（关客户端仍生效；客户端 v2 链路挂本地代理无法脱机复刻）。`activation_force_once` 供一次性强制验证、成功后自动清零。平台侧「每日对话激活」自动化需暂停以免竞争。
+- **拟真对话激活**（v3.18.0，`activation_enabled` 默认开）：活跃度 `score<=0` 时自主发完整三段式对话点亮当日活跃——建会话 → `chat/completions` 流式读到 `[DONE]`（模型 `hy4flash`）→ `/v2/report` 三类事件上报（`chat_request_send`/`response`/`message_send`，计分关键）；**`score>0` 直接跳过、零请求**（活跃>0 即完成当日登录激活，绝不连续发）。当日成功不再发、失败不重试（留待下一触发点）。走网页端 `www.workbuddy.cn/console` 纯服务端链路（关客户端仍生效；客户端 v2 链路挂本地代理无法脱机复刻）。平台侧「每日对话激活」自动化需暂停以免竞争。
 - **关键成功日志中文**：签到成功／连登兑换成功／补登成功／活跃激活成功均以中文【】标记输出（`【签到成功】…`、`【连登奖励兑换成功】…`、`【补登成功】…`、`【活跃度激活成功】…`），便于从英文流水中一眼区分；显式传 tag 保证归到正确 `[tag]`，RAW 原文照常保留。
 - **签到成功提示**：HTTP 200 首签/重试成功输出 `【签到成功】积分 +N，连续签到 M 天` 并弹信息气泡「今日积分 +N，连续签到 M 天」；`already` 不弹泡。
 - **网络失败当日重试**：网络异常（`error`）时当日有限重试——间隔 10 分钟×次数（10/20/…/60 分钟，上限 6 次，累计约 3.5 小时）；等待跨下个签到时点时提前让位，全部失败发置顶模态窗，点掉后若过点即自动补签。
@@ -141,7 +141,7 @@ exe 为构筑产物（`host/*.exe` 已被 `.gitignore` 排除）。漏配 `--hid
 
 ## 配置
 
-配置读**程序同目录** `config.json`（源真值＝`host/config.json`），可用 `WB_CHECKIN_CONFIG` 覆盖；图灵扩展目录 `WB_CHECKIN_TURING_ADDON`、密钥缓存 `WB_CHECKIN_KEYCACHE`（默认 `%LOCALAPPDATA%\WorkBuddyCheckin\keycache.json`）亦可覆盖。**引导器例外**：`entry_script` / `required_files` 由冻结的 `boot.py` 固定读程序同目录 config，不受 `WB_CHECKIN_CONFIG` 覆盖。
+配置分两层：**静态种子** `host/config.json`（入库，随源码分发、只读取）＋**运行时覆盖层** `host/state/runtime.json`（不入库，存图灵盾发现缓存与设置页写回的用户设置）。读时先种子后覆盖层、同名键以覆盖层为准；任一层损坏/缺失自动降级为另一层。所有写回一律进 runtime，**绝不修改种子**。种子路径可用 `WB_CHECKIN_CONFIG` 覆盖、覆盖层路径可用 `WB_CHECKIN_RUNTIME` 覆盖（默认由种子所在目录派生 `state/runtime.json`）；图灵扩展目录 `WB_CHECKIN_TURING_ADDON`、密钥缓存 `WB_CHECKIN_KEYCACHE`（默认 `%LOCALAPPDATA%\WorkBuddyCheckin\keycache.json`）亦可覆盖。**引导器例外**：`entry_script` / `required_files` 由冻结的 `boot.py` 固定读程序同目录 config，不受 `WB_CHECKIN_CONFIG` 覆盖。
 
 | 字段                                                                     | 说明                                                                                              |
 | ---------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
@@ -150,12 +150,11 @@ exe 为构筑产物（`host/*.exe` 已被 `.gitignore` 排除）。漏配 `--hid
 | `api_base`                                                             | 接口根地址                                                                                           |
 | `checkin_paths` / `checkin_status_paths`                               | 签到 POST / 状态预检与复核 POST 路径候选                                                                     |
 | `auth_headers`                                                         | 附加请求头                                                                                           |
-| `turing_addon_dir`                                                     | 图灵 N-API 扩展目录（设备令牌源；目录或 node 缺失则退化无令牌）。**自动维护**：失效时从客户端安装根动态发现并写回                               |
-| `turing_channel_id` / `turing_product_name` / `turing_product_version` | 图灵 configure 参数。**自动维护**：取自客户端 `cli/product.json`，升级自动跟随                                        |
+| `turing_channel_id` / `turing_product_name`                            | 图灵 configure 参数（种子默认值）；运行时发现后以客户端 `cli/product.json` 实值覆盖                                       |
+| `turing_addon_dir` / `turing_product_version`（运行时）                 | 图灵 N-API 扩展目录（设备令牌源）与客户端版本；**运行时产物**，存 `state/runtime.json`，失效时从客户端安装根动态发现并写回，不入种子                |
 | `checkin_time`                                                         | 签到时点 `HH:MM`（默认 `00:05`）；设置页可改、≤60 秒生效                                                          |
 | `activity_paths`                                                       | 活跃度查询 GET 路径候选（默认 `["/activity/growth/heatmap"]`）；补登/激活共用 `_activity_fetch` 读取
 | `activation_enabled`                                                   | 拟真对话激活开关（默认 `true`）；`score<=0` 时发完整三段式点亮当日活跃，`score>0` 跳过                                        |
-| `activation_force_once`                                                | 一次性强制验证开关（默认 `false`）；置 true 忽略 score 判据发一次，成功后自动清零写回                                           |
 
 签到与状态查询均为 **POST**；状态端点用 GET 一律 404；`checkin-activity-status` 才是真实状态，`checkin-status` 返回全零假状态。定时轮次与启动触发均先状态预检：仅 `today_checked_in=true` 幂等跳过；`data.active` 显式 `false` 当日放弃；预检不可达或未确认时照常发签到兜底（HTTP 400 + 业务码 10001 为正常幂等答复）。
 
@@ -225,7 +224,9 @@ workbuddy-auto-checkin/
 ├── .gitignore               # 排除运行态与构筑物
 └── host/                    # 现行执行体（v3.2.0 起纯后台程序）
     ├── boot.py                # 薄引导器（唯一被冻结的入口，路径动态推导）
-    ├── config.json            # 入口与必需清单 / 端点 / 请求头 / 图灵参数（源真值）
+    ├── config.json            # 静态种子：入口与必需清单 / 端点 / 请求头 / 图灵 configure 默认值（入库）
+    ├── state/
+    │   └── runtime.json        # 运行时覆盖层：图灵发现缓存＋设置页写回（首次写自动生成，不入库）
     ├── tray_host.py           # GUI 主窗口壳 + 托盘 + 告警/成功通知（外置）
     ├── wbcredential.py        # 凭证双通道 + 密钥缓存（外置）
     ├── payload.py             # 签到业务 + 设备令牌 + 缺卡复核 + 调度编排（外置）

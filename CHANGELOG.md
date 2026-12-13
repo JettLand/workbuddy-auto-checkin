@@ -4,6 +4,19 @@
 
 ---
 
+## v3.20.0（2026-12-13）
+
+**配置分层（静态种子 / 运行时覆盖层）＋ `activation_force_once` 退役**
+
+- **缘起**：阁主裁定「config.json 应算运行时产物、不该随源码分发」，倾向 B 案拆分缓存，并要求严格区分运行时产物与非运行时产物（按「值的来源」分类，而非「会不会被写回」）。
+- **分层架构**：`host/config.json` 退化为**静态种子**（bootstrap 锚点＋接口配置＋产品常量＋用户可读默认，入库、只读）；新增 `host/state/runtime.json` 为**运行时覆盖层**（不入库，容纳图灵盾发现缓存与时间/流水等用户设置）。读时「种子→覆盖层」同名键以后者为准、坏文件降级；写回一律进 runtime、绝不触碰种子。`WB_CHECKIN_RUNTIME` 可覆盖覆盖层路径（默认由种子目录派生 `state/runtime.json`）。换机不再携带本机绝对路径，用户设置不丢。
+- **读写改造**：`payload.py` 新增 `RUNTIME_FILE` 与 `_read_cfg()`，`_run()` 与 `_read_config()`（60s 时点热更新唯一入口）统一走合并读取；`_save_config()` 写回改 runtime（先读现状→update→makedirs→原子写，只写传入键）；`tray_host.py` 新增 `_runtime_path()`/`_read_cfg()`，`_host_verbose()`/`_settings_load()` 改合并读取、`_settings_save()` 写回 runtime。零新增 import、不动 boot.py、不触发重打包。
+- **甲案退役 `activation_force_once`**：该键是 v3.18.0 一次性验证开关（验证已坐实、生产恒 false），既非运行时产物也非用户设置，属开发验证残留 → config 与代码彻底删除、不进 runtime。`growth.py` 的 `_activation_tick` 删 force 赋值/幂等例外/成功清零块，`_activation_do` 去 `force` 形参、`if not force:` 块提升为无条件；激活行为不变（score>0 跳过、当日幂等、失败留下一触发点）。
+- **验证**：py_compile 全绿、三文件全 LF（符合 `.gitattributes`）；探针覆盖合并优先级/坏文件降级/写回隔离/时点热更新/激活三场景；冻结 exe 副本实跑 + GUI 真机抓屏；`activation_force_once` 全仓零残留（CHANGELOG 历史条目除外）。
+- **边界**：`.gitignore` 原有 `state/` 已覆盖 `host/state/runtime.json`，仅补用途注释；推送由阁主手动。
+
+---
+
 ## v3.19.1（2026-12-13）
 
 **收敛循环日志单列 `[settle]` 标签**（表述修正，不改行为）

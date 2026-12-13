@@ -7,10 +7,8 @@
     "logutil.py"
   ],
   "api_base": "https://copilot.tencent.com/v2",
-  "turing_addon_dir": "D:/Program Files/WorkBuddy/versions/5.12.3/resources/app.asar.unpacked/native/turing-sdk",
   "turing_channel_id": 109144,
   "turing_product_name": "WorkBuddy",
-  "turing_product_version": "5.12.3",
   "checkin_paths": [
     "/billing/meter/daily-checkin"
   ],
@@ -24,7 +22,6 @@
   },
   "checkin_time": "00:05",
   "activation_enabled": true,
-  "activation_force_once": false,
   "host_verbose": false,
   "activity_paths": [
     "/activity/growth/heatmap"

@@ -359,30 +359,28 @@ def _activation_headers(token, uid, domain, extra=None):
     return h
 
 
-def _activation_do(cfg, identity, force=False):
+def _activation_do(cfg, identity):
     """发一次完整三段式拟真对话，成功返回 True。
 
-    force=True 时忽略 score 判据（供今日强制验证：仍需 config 开关打开）。
-    判据：非 force 且 score>0 → 当日已激活，直接跳过、零写入。
+    判据：score>0 → 当日已激活，直接跳过、零写入。
     identity=(token, uid, domain)。成功判据＝三段式 HTTP 均 200 且
     建会话拿到 conversationId、chat 读到 [DONE]（或拿到消息 id）。
     """
     token, uid, domain = identity
     # 判据：先查活跃度，>0 即完成当日登录激活，绝不发请求（阁主约束）。
-    if not force:
-        paths = cfg.get("activity_paths") or ["/activity/growth/heatmap"]
-        kind, today = _activity_fetch(cfg, token, uid, domain, paths)
-        if kind == "ok" and isinstance(today, dict):
-            active = today.get("is_active")
-            score = today.get("score") or 0
-            if active is True or (active is None and isinstance(score, (int, float))
-                                  and score > 0):
-                log("activation skipped (score=%s already active)" % score)
-                return True  # 已激活，视为本机会点完成（不写、不重试）
-        else:
-            # 活跃度接口不可用：不盲目发对话，留待下个机会点（只记日志）
-            _note("activation", "skipped", "活跃度接口不可用", by_detail=True)
-            return False
+    paths = cfg.get("activity_paths") or ["/activity/growth/heatmap"]
+    kind, today = _activity_fetch(cfg, token, uid, domain, paths)
+    if kind == "ok" and isinstance(today, dict):
+        active = today.get("is_active")
+        score = today.get("score") or 0
+        if active is True or (active is None and isinstance(score, (int, float))
+                              and score > 0):
+            log("activation skipped (score=%s already active)" % score)
+            return True  # 已激活，视为本机会点完成（不写、不重试）
+    else:
+        # 活跃度接口不可用：不盲目发对话，留待下个机会点（只记日志）
+        _note("activation", "skipped", "活跃度接口不可用", by_detail=True)
+        return False
     base = _ACTIVATION_BASE
     headers = _activation_headers(token, uid, domain)
 
@@ -479,8 +477,7 @@ def _activation_tick(cfg):
 
     config.activation_enabled 默认开；活跃度>0（含 score>0 跳过）视为已完成。
     当日成功不再发（_ACTIVATION_DONE_DATE 幂等）；不再 retry/节流——收敛
-    循环只跑一次激活，失败留待下一触发点。activation_force_once=true 时
-    今日忽略 score 判据强制发一次（验证用，成功后自动清零）。
+    循环只跑一次激活，失败留待下一触发点。
     """
     global _ACTIVATION_DONE_DATE, _ACTIVATION_LAST_DATE
     today = datetime.date.today().isoformat()
@@ -490,8 +487,7 @@ def _activation_tick(cfg):
     if not cfg.get("activation_enabled"):
         _note("activation", "skipped", "未启用", by_detail=True)
         return
-    force = bool(cfg.get("activation_force_once"))
-    if _ACTIVATION_DONE_DATE == today and not force:
+    if _ACTIVATION_DONE_DATE == today:
         _note("activation", "skipped", "当日已激活", by_detail=True)
         return
     try:
@@ -499,13 +495,10 @@ def _activation_tick(cfg):
     except Exception as e:
         log("activation identity ERROR %s: %s" % (type(e).__name__, e))
         return
-    ok = _activation_do(cfg, identity, force=force)
+    ok = _activation_do(cfg, identity)
     if ok:
         _ACTIVATION_DONE_DATE = today
-        log("activation done (force=%s)" % force)
-        if force and _save_config({"activation_force_once": False}):
-            cfg["activation_force_once"] = False
-            log("activation force_once auto-cleared")
+        log("activation done")
     else:
         log("activation FAILED (no retry)")
 

@@ -256,8 +256,7 @@ def _host_verbose():
     global _HOST_VERBOSE
     if _HOST_VERBOSE is None:
         try:
-            with open(_config_path(), "r", encoding="utf-8-sig") as f:
-                _HOST_VERBOSE = bool(json.load(f).get("host_verbose"))
+            _HOST_VERBOSE = bool(_read_cfg().get("host_verbose"))
         except (OSError, ValueError):
             _HOST_VERBOSE = False
     return _HOST_VERBOSE
@@ -923,9 +922,29 @@ def _hint_show_impl(text):
 
 
 def _config_path():
-    """设置页读写的 config.json：与 payload 同目录（程序同目录）。"""
+    """静态种子 config.json：与 payload 同目录（程序同目录）。"""
     return os.environ.get("WB_CHECKIN_CONFIG") or os.path.join(
         _base(), "config.json")
+
+
+def _runtime_path():
+    """运行时覆盖层 state/runtime.json：路径由 config 所在目录派生。"""
+    return os.environ.get("WB_CHECKIN_RUNTIME") or os.path.join(
+        os.path.dirname(_config_path()), "state", "runtime.json")
+
+
+def _read_cfg():
+    """读静态种子 + 运行时覆盖层（runtime 优先）；坏文件降级不抛异常。"""
+    merged = {}
+    for path in (_config_path(), _runtime_path()):
+        try:
+            with open(path, "r", encoding="utf-8-sig") as f:
+                data = json.load(f)
+            if isinstance(data, dict):
+                merged.update(data)
+        except (OSError, ValueError):
+            continue
+    return merged
 
 
 def _settings_load():
@@ -935,8 +954,7 @@ def _settings_load():
     只有点「确认保存」才落盘）。
     """
     try:
-        with open(_config_path(), "r", encoding="utf-8-sig") as f:
-            cfg = json.load(f)
+        cfg = _read_cfg()
         ct = cfg.get("checkin_time") or "00:05"
         verbose = bool(cfg.get("host_verbose"))
     except (OSError, ValueError) as e:
@@ -978,13 +996,20 @@ def _settings_save():
         got = U.SendMessageW(_state["chk_verbose"], BM_GETCHECK, 0, 0)
         vals["host_verbose"] = bool(got == BST_CHECKED)
     try:
-        with open(_config_path(), "r", encoding="utf-8-sig") as f:
-            cfg = json.load(f)
+        rp = _runtime_path()
+        try:
+            with open(rp, "r", encoding="utf-8-sig") as f:
+                cfg = json.load(f)
+            if not isinstance(cfg, dict):
+                cfg = {}
+        except (OSError, ValueError):
+            cfg = {}
         cfg.update(vals)
-        tmp = _config_path() + ".tmp"
+        os.makedirs(os.path.dirname(rp), exist_ok=True)
+        tmp = rp + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(cfg, f, ensure_ascii=False, indent=2)
-        os.replace(tmp, _config_path())
+        os.replace(tmp, rp)
         # 运行时即时生效：同步刷新日志开关缓存，避免"点了保存却没变化"
         if "host_verbose" in vals:
             global _HOST_VERBOSE
