@@ -254,6 +254,81 @@ def _turing_params(cfg):
     return None
 
 
+def _electron_exe(cfg):
+    """定位客户端主程序 exe（Electron 壳，自带 Node；不硬编码单一名字）。
+
+    不依赖客户端进程运行：以 ELECTRON_RUN_AS_NODE=1 启动即纯 Node。
+    候选来源多路（本机实证 addon 与 exe 不同根）：
+      1. WB_CHECKIN_NODE 环境变量（用户逃生舱，直接采用）；
+      2. addon 路径逐级上溯（versions/<ver> → 安装根）；
+      3. _candidate_roots(cfg)（注册表卸载表 + ProgramFiles/LOCALAPPDATA + versions/*）。
+    exe 名只做宽松前缀筛选（workbuddy/codebuddy/electron），再用真实探针
+    （-e 打印 process.versions.node）实测通过才采信——即使客户端改名也能命中，
+    且不会误把卸载器/更新器当内核。返回 (exe_path, needs_env) 或 None。
+    """
+    override = (os.environ.get("WB_CHECKIN_NODE") or "").strip()
+    if override and os.path.isfile(override):
+        return (override, True)
+    roots = []
+    addon = (os.environ.get("WB_CHECKIN_TURING_ADDON")
+             or cfg.get("turing_addon_dir") or "").strip()
+    if addon:
+        d = os.path.normpath(addon)
+        for _ in range(8):
+            d = os.path.dirname(d)
+            if not d or d == os.path.dirname(d):
+                break
+            roots.append(d)
+    roots.extend(_candidate_roots(cfg))
+    seen = set()
+    for root in roots:
+        try:
+            names = os.listdir(root)
+        except OSError:
+            continue
+        for name in names:
+            low = name.lower()
+            if not low.endswith(".exe"):
+                continue
+            if not any(k in low for k in ("workbuddy", "codebuddy", "electron")):
+                continue
+            if any(k in low for k in ("unins", "updat", "crashpad", "installer")):
+                continue
+            exe = os.path.join(root, name)
+            if exe in seen:
+                continue
+            seen.add(exe)
+            env = dict(os.environ)
+            env["ELECTRON_RUN_AS_NODE"] = "1"
+            try:
+                r = subprocess.run(
+                    [exe, "-e", "process.stdout.write(String(process.versions.node||''))"],
+                    capture_output=True, text=True, timeout=10, env=env,
+                    creationflags=subprocess.CREATE_NO_WINDOW)
+                out = r.stdout.strip()
+                if r.returncode == 0 and out[:1].isdigit() and "." in out:
+                    return (exe, True)
+            except Exception:
+                continue
+    return None
+
+
+def _node_runtimes(cfg):
+    """返回设备令牌可用的 (node 可执行, 是否需 ELECTRON_RUN_AS_NODE) 有序列表。
+
+    PATH node 优先（本机快路径，零探针开销）；客户端 Electron 内核兜底
+    （异机无 PATH node 时必中，且不依赖客户端进程运行）。
+    """
+    out = []
+    node = shutil.which("node")
+    if node:
+        out.append((node, False))
+    exe = _electron_exe(cfg)
+    if exe:
+        out.append(exe)
+    return out
+
+
 def device_token(cfg):
     """本地加载客户端图灵 SDK 产出设备令牌；不可用返回 None（退化为无令牌直发）。
 
@@ -262,13 +337,22 @@ def device_token(cfg):
     首次运行动态发现并写入 runtime.json，后续直读，配置失效自动重拉
     更新，全部失败发警告弹窗——源码不含绝对路径，升级免维护。
 
+    node 运行时多候选（见 _node_runtimes）：PATH node 优先；无 node 时
+    以客户端 Electron 内核 + ELECTRON_RUN_AS_NODE 产令牌——不依赖客户端
+    进程运行（隔离副本冷启动实证），故客户端未启动也能产出。
+
     参数对齐客户端实态（2026-11-23 内存取证）：客户端实时令牌为单段
     v3 令牌（无设备信息附加段），后台刷新通道 includesOutdatedMessage
     为 false，故 includesDeviceInfo:false + includesOutdatedMessage:false，
     产出与客户端同构同世代（长度随世代 683~699 漂移，属正常时效编码）。
     """
     p = _turing_params(cfg)
-    if p is None or shutil.which("node") is None:
+    if p is None:
+        log("device token unavailable: 图灵盾参数发现失败")
+        return None
+    runtimes = _node_runtimes(cfg)
+    if not runtimes:
+        log("device token unavailable: 无可用 node 运行时（PATH 无 node，客户端内核未找到）")
         return None
     addon, cid, name, ver = p
     script = (
@@ -278,16 +362,24 @@ def device_token(cfg):
         "includesOutdatedMessage:false,includesDeviceInfo:false,timeoutMs:15000})"
         ".then(t=>console.log(t),"
         "e=>{console.error(e&&(e.codeName||e.message));process.exit(1)})"
-    ) % (addon, cid, name, ver)
-    try:
-        r = subprocess.run(["node", "-e", script], capture_output=True,
-                           text=True, timeout=30,
-                           creationflags=subprocess.CREATE_NO_WINDOW)
-        token = r.stdout.strip().splitlines()[-1] if r.returncode == 0 else ""
-        return token if token.startswith("v3:") else None
-    except Exception:
-        return None
-
+    ) % (addon.replace("\\", "/"), cid, name, ver)
+    last_err = ""
+    for runtime, use_env in runtimes:
+        env = dict(os.environ)
+        if use_env:
+            env["ELECTRON_RUN_AS_NODE"] = "1"
+        try:
+            r = subprocess.run([runtime, "-e", script], capture_output=True,
+                               text=True, timeout=30, env=env,
+                               creationflags=subprocess.CREATE_NO_WINDOW)
+            token = r.stdout.strip().splitlines()[-1] if r.stdout.strip() else ""
+            if r.returncode == 0 and token.startswith("v3:"):
+                return token
+            last_err = "rc=%s err=%s" % (r.returncode, (r.stderr or "").strip()[:100])
+        except Exception as exc:
+            last_err = "%s: %s" % (type(exc).__name__, str(exc)[:80])
+    log("device token unavailable: 产令牌失败（%s）" % last_err)
+    return None
 
 def checkin_headers(cfg, token):
     h = dict(cfg.get("auth_headers") or {})

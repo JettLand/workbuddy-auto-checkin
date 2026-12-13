@@ -4,6 +4,19 @@
 
 ---
 
+## v3.20.5（2026-12-13）
+
+**修复异机设备令牌失败：node 发现从"只认 PATH"改为多候选（客户端 Electron 内核兜底）+ 4 失败分支诊断**
+
+- **缘起**：阁主异机启动日志出现 `[cred] device token unavailable；不携带令牌发送`。取证发现该机图灵盾参数**发现成功**（`turing 参数发现于 ...\versions\5.13.1 -> runtime 已更新`），失败在其后的 Node 产令牌环节。
+- **取证定性**：`device_token()` 旧逻辑仅 `shutil.which("node")` 找系统 node，找不到即静默返回 None。本机 node 来自 `C:/Users/admin/.workbuddy/binaries/node/...`（**智能体环境注入**，非系统安装、非客户端自带）；干净 PATH（仅 System32）下 `which node = None`。异机无此注入 → 静默落空。日志时间与参数发现同在 19:31:35、零耗时，反证 node 进程根本未启动。且 4 个失败分支全部静默吞因，日志无法自证——与 v3.20.4 进程名缺陷同构（本机侥幸正常、异机冷启动暴雷）。
+- **关键验证**：阁主指出"WorkBuddy 必附带 node、无需随程序带 node.exe"——取证证实客户端是 Electron 壳（无独立 node.exe），但主程序以 `ELECTRON_RUN_AS_NODE=1` 启动即纯 Node（本机 `CodeBuddy CN.exe` → node 22.20.0）。**客户端运行时完整副本 + 干净 PATH + 客户端主程序未运行**下实测产出 `v3:` 令牌（len=831、rc=0）——证明该通道不依赖客户端进程运行、不触发单实例锁。同时发现本机 addon 在 `WorkBuddy\versions\5.12.3`、exe 在 `CodeBuddy CN`（不同根），且异机 `WorkBuddy.exe`（launcher，非内核）与 `WorkBuddy-app.exe`（真内核）并存——故 exe 名不能硬编码。
+- **修复（甲案＋诊断，阁主裁定）**：`payload.py` 新增 `_electron_exe()`/`_node_runtimes()`——node 候选有序：① `WB_CHECKIN_NODE` 环境变量（逃生舱）→ ② PATH `node`（本机快路径）→ ③ 客户端 Electron 内核。内核发现不硬编码单一名字：从 addon 路径逐级上溯 + `_candidate_roots`（注册表/常见位置/versions/*）枚举 `workbuddy`/`codebuddy`/`electron` exe，排除卸载器/更新器/crashpad，再用真实探针（`-e` 打印 `process.versions.node`，按版本格式判定，非 `v` 前缀）实测通过才采信——兼容 WorkBuddy.exe/WorkBuddy-app.exe/CodeBuddy CN.exe 及未来改名。`device_token()` 遍历候选、首个产 `v3:` 令牌即返回；4 失败分支补诊断（参数发现失败／无运行时／产令牌失败含 rc+err／异常）。零新增 import、外置脚本免重打包。未附带 node.exe。
+- **验证**：探针 11/11 PASS（4 诊断分支 + 候选结构 + 无 PATH node 时客户端内核发现 + 屏蔽 PATH 后仅剩内核 + 内核实测产 v3 令牌 + 成功路径无误报）；py_compile 绿、全 LF、diff 仅 payload.py 预期区块（+102/−11）、零新增 import。冻结 exe 隔离实跑因生产进程（阁主在测，2 个 wb-checkin-host.exe）占全局 Mutex 未做，按红线未碰生产；最关键的冷启动路径已由客户端运行时完整副本实证覆盖，冻结加载链路沿用 v3.20.0 结论。
+- **边界**：纯缺陷修复、业务行为仅在无 PATH node 的环境改善；版本 patch（同类于 v3.20.1/v3.20.4）；推送由阁主手动。`daemon started` marker、诊断锚点、`RAW:` 原文均不动。
+
+---
+
 ## v3.20.4（2026-12-13）
 
 **修复进程名硬编码导致的冷启动取凭证失败（跨机器/客户端改名兼容）**
