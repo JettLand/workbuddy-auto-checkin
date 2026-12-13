@@ -341,10 +341,13 @@ def device_token(cfg):
     以客户端 Electron 内核 + ELECTRON_RUN_AS_NODE 产令牌——不依赖客户端
     进程运行（隔离副本冷启动实证），故客户端未启动也能产出。
 
-    参数对齐客户端实态（2026-11-23 内存取证）：客户端实时令牌为单段
-    v3 令牌（无设备信息附加段），后台刷新通道 includesOutdatedMessage
-    为 false，故 includesDeviceInfo:false + includesOutdatedMessage:false，
-    产出与客户端同构同世代（长度随世代 683~699 漂移，属正常时效编码）。
+    参数对齐客户端实态（2026-11-23 取证，2026-12-13 5.12.3 复核）：asar
+    中后台刷新通道 includesOutdatedMessage:false；客户端进程内存实测令牌
+    恒为单段（无设备信息附加段）。故 includesDeviceInfo:false +
+    includesOutdatedMessage:false，对齐的是客户端真实产出形态而非 asar
+    调用标志——标志虽写 true，客户端实际产出仍是单段；改为 true 反会产出
+    带设备信息段的 3 段令牌，与真实不符。长度随时效编码漂移（5.12.3 实测
+    客户端单段 743~751、本程序单段 727~827），非固定区间。
     """
     p = _turing_params(cfg)
     if p is None:

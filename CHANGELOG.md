@@ -14,6 +14,7 @@
 - **修复（甲案＋诊断，阁主裁定）**：`payload.py` 新增 `_electron_exe()`/`_node_runtimes()`——node 候选有序：① `WB_CHECKIN_NODE` 环境变量（逃生舱）→ ② PATH `node`（本机快路径）→ ③ 客户端 Electron 内核。内核发现不硬编码单一名字：从 addon 路径逐级上溯 + `_candidate_roots`（注册表/常见位置/versions/*）枚举 `workbuddy`/`codebuddy`/`electron` exe，排除卸载器/更新器/crashpad，再用真实探针（`-e` 打印 `process.versions.node`，按版本格式判定，非 `v` 前缀）实测通过才采信——兼容 WorkBuddy.exe/WorkBuddy-app.exe/CodeBuddy CN.exe 及未来改名。`device_token()` 遍历候选、首个产 `v3:` 令牌即返回；4 失败分支补诊断（参数发现失败／无运行时／产令牌失败含 rc+err／异常）。零新增 import、外置脚本免重打包。未附带 node.exe。
 - **验证**：探针 11/11 PASS（4 诊断分支 + 候选结构 + 无 PATH node 时客户端内核发现 + 屏蔽 PATH 后仅剩内核 + 内核实测产 v3 令牌 + 成功路径无误报）；py_compile 绿、全 LF、diff 仅 payload.py 预期区块（+102/−11）、零新增 import。冻结 exe 隔离实跑因生产进程（阁主在测，2 个 wb-checkin-host.exe）占全局 Mutex 未做，按红线未碰生产；最关键的冷启动路径已由客户端运行时完整副本实证覆盖，冻结加载链路沿用 v3.20.0 结论。
 - **边界**：纯缺陷修复、业务行为仅在无 PATH node 的环境改善；版本 patch（同类于 v3.20.1/v3.20.4）；推送由阁主手动。`daemon started` marker、诊断锚点、`RAW:` 原文均不动。
+- **产出算法与真实签到一致性复核（2026-12-13，阁主要求，纯取证＋文档表述订正、不 bump）**：① asar 取证客户端真实调用——`configure(channelId,productName,productVersion)` 仅三参（第 4 参 `keychainStorageEnabled` 仅 macOS 传，Windows 不走），后台刷新通道 `fetchDeviceToken({usingCachedMessage:true,includesOutdatedMessage:false})`；② 客户端进程内存实测令牌 15 枚**全部单段**（`v3:AAAAAaJ...`，长 743~751），推翻"len=831 异于真实"的疑虑；③ 同 SDK 参数对照实验——`includesDeviceInfo:false` 产单段（与真实同构）、`true` 产 3 段（~1206，带 472 字符设备信息段，与真实不符）。结论：本程序 `includesDeviceInfo:false` 对齐的是客户端**真实产出形态**而非 asar 调用标志（标志虽写 true，SDK 在客户端进程内实际未附加设备信息段），产出算法与真实签到同构、不触发反制；长度属时效编码漂移、非固定区间。订正 `payload.py` docstring 过时的"683~699"为实测范围，并补注"对齐形态非标志、改 true 反而失真"以防误改。代码逻辑零改动。
 
 ---
 
