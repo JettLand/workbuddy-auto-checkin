@@ -56,19 +56,36 @@ _SIG_BYTES = {"RS256": 256, "RS384": 384, "RS512": 512,
               "ES256": 64, "ES384": 96, "ES512": 132}
 _DRIFT_MARKERS = ("加密套件或密钥标识不匹配", "登录态字段不是 $wbEncrypted 加密信封")
 _LAST_IDENTITY_SOURCE = "dpapi"  # 最近一次 get_identity 的凭证来源，供 payload 记日志
+_PROC_EXACT = ("workbuddy-app.exe", "workbuddy.exe")  # 已实测映像名（v3.20.4）
+_LAST_PROC_DIAG = "未执行进程发现"  # 最近一次 _pids 结果，随密钥错误冒泡供排障
 
 
 def _pids():
+    """返回 WorkBuddy 客户端 PID：先精确名，全未命中再模糊兜底。
+
+    精确名取自实测映像名（WorkBuddy-app.exe 5.12+/WorkBuddy.exe 旧版）；
+    模糊仅认「含 workbuddy 且以 .exe 结尾」，避免误扫无关进程。发现结果
+    写入 _LAST_PROC_DIAG，随密钥错误冒泡供排障（本模块无 log 通道）。
+    """
+    global _LAST_PROC_DIAG
     out = subprocess.run(["tasklist", "/FO", "CSV", "/NH"],
                          capture_output=True, text=True,
                          creationflags=subprocess.CREATE_NO_WINDOW).stdout
-    found = []
+    exact, fuzzy = [], []
     for line in out.splitlines():
-        if "WorkBuddy.exe" in line:
-            try:
-                found.append(int(line.split('","')[1].replace('"', "")))
-            except (IndexError, ValueError):
-                pass
+        try:
+            pid = int(line.split('","')[1].replace('"', ""))
+        except (IndexError, ValueError):
+            continue
+        name = line.split('","')[0].replace('"', "").strip().lower()
+        if name in _PROC_EXACT:
+            exact.append(pid)
+        elif name.endswith(".exe") and "workbuddy" in name:
+            fuzzy.append(pid)
+    found = exact or fuzzy
+    _LAST_PROC_DIAG = ("进程发现：精确 %d / 模糊 %d / 采用 %s"
+                       % (len(exact), len(fuzzy),
+                          "精确" if exact else ("模糊" if fuzzy else "无")))
     return found
 
 
@@ -305,7 +322,8 @@ def route_a():
     key_id = _envelope(auth["accessToken"])["keyId"]
     key = _find_key(key_id)
     if key is None:
-        raise RuntimeError("未能取得 at-rest 密钥（需客户端曾登录并运行过一次以建立 DPAPI 缓存）")
+        raise RuntimeError("未能取得 at-rest 密钥（%s；请确认客户端进程可被发现并保持运行）"
+                           % _LAST_PROC_DIAG)
     token = _decrypt(auth["accessToken"], key)
     uid = (obj.get("account") or {}).get("uid") or ""
     domain = auth.get("domain") or "www.workbuddy.cn"
@@ -345,7 +363,7 @@ def get_identity():
     except Exception as exc:
         if not _is_protocol_drift(exc):
             _LAST_IDENTITY_SOURCE = "dpapi"
-            raise RuntimeError("取登录态失败（%s: %s）| 需客户端曾登录并在本机运行过一次"
+            raise RuntimeError("取登录态失败（%s: %s）"
                                % (type(exc).__name__, exc)) from exc
         token = _extract_memory_jwt()
         if not token:
