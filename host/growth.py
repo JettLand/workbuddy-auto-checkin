@@ -175,7 +175,7 @@ def _redeem_attempt(identity, cfg):
     if any_success:
         return "success", _granted
     if any_pending:
-        log("redeem pending（等待活跃度点亮）")
+        log("redeem pending（连登天数不足）")
         return "pending", _granted
     return "success", _granted  # 全部 claimed（历史已领）
 
