@@ -297,10 +297,6 @@ def _makeup_tick(cfg):
     if code != 200 or not isinstance(sdata, dict):
         _note("makeup", "skipped", "连登状态异常", by_detail=True)
         return 0
-    balance = _makeup_balance(sdata)
-    if balance <= 0:
-        _note("makeup", "skipped", "卡耗尽", by_detail=True)
-        return 0
     token, uid, domain = identity
     paths = cfg.get("activity_paths") or ["/activity/growth/heatmap"]
     kind, hdata = _activity_fetch(cfg, token, uid, domain, paths, full=True)
@@ -314,6 +310,11 @@ def _makeup_tick(cfg):
         return 0
     if not dates:
         _note("makeup", "skipped", "无需补登", by_detail=True)
+        return 0
+    # v3.20.1：先算断档再查卡——无断档优先报「无需补登」，确有断档但无卡才报「卡耗尽」
+    balance = _makeup_balance(sdata)
+    if balance <= 0:
+        _note("makeup", "skipped", "卡耗尽", by_detail=True)
         return 0
     # v3.17.1：一轮补完当月断档（dates 已按最近优先）；受 balance 递减约束，
     # 余额耗尽即停。单张写不重试：成功/竞争继续下一张，其他失败整段停止。
