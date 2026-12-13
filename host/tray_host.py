@@ -684,7 +684,7 @@ def _notify(title, text):
                       | MB_SETFOREGROUND)
         _host_dbg("alert box dismissed")
     except Exception as e:
-        _host_log("alert box failed: %r" % (e,))
+        _host_log("告警弹窗失败：%r" % (e,))
 
 
 def _balloon(title, text):
@@ -744,10 +744,10 @@ def _autostart_toggle():
     on = not _autostart_enabled()
     try:
         _autostart_set(on)
-        _host_log("autostart -> %s" % ("on" if on else "off"))
+        _host_log("开机自启 -> %s" % ("on" if on else "off"))
         _balloon("开机自启动", "已开启，下次开机自动运行" if on else "已关闭")
     except OSError as e:
-        _host_log("autostart failed: %s" % e)
+        _host_log("开机自启失败：%s" % e)
         _balloon("开机自启动", "设置失败（注册表写入被拒绝）")
 
 
@@ -810,7 +810,7 @@ def _menu(hwnd):
     elif cmd == 4:
         _autostart_toggle()
     elif cmd == 3:
-        _host_log("exit requested")
+        _host_log("已请求退出")
         _state["stop"].set()
         S.Shell_NotifyIconW(NIM_DELETE, ctypes.byref(_state["nid"]))
         os._exit(0)
@@ -861,10 +861,10 @@ def _proc(hwnd, msg, wp, lp):
         # NIM_ADD，否则图标消失但进程仍在。回调内异常被吞，须显式留痕。
         try:
             added, versioned = _tray_register()
-            _host_log("taskbar recreated: tray_add=%s v4=%s"
+            _host_log("任务栏已重建：tray_add=%s v4=%s"
                       % (added, versioned))
         except Exception as e:
-            _host_log("taskbar recreate failed: %r" % (e,))
+            _host_log("任务栏重建失败：%r" % (e,))
         return 0
     if msg == WM_DESTROY:
         U.PostQuitMessage(0)
@@ -887,14 +887,14 @@ def _hint_show(text):
     except Exception as e:
         # 窗口过程回调内异常会被吞掉（onefile exe 无 stderr），不显式
         # 落盘日志则表现为「无反应」假象——必须显式留痕。
-        _host_log("hint show failed: %r" % (e,))
+        _host_log("提示气泡显示失败：%r" % (e,))
 
 
 def _hint_show_impl(text):
     popup = _state.get("hint_popup")
     tip = _state.get("hint")
     if not (popup and tip):
-        _host_log("hint show skip: popup=%r tip=%r" % (popup, tip))
+        _host_log("提示气泡跳过：popup=%r tip=%r" % (popup, tip))
         return
     U.SetWindowTextW(tip, text)
     buf = ctypes.create_unicode_buffer(text)
@@ -958,7 +958,7 @@ def _settings_load():
         ct = cfg.get("checkin_time") or "00:05"
         verbose = bool(cfg.get("host_verbose"))
     except (OSError, ValueError) as e:
-        _host_log("settings load failed: %s" % e)
+        _host_log("设置载入失败：%s" % e)
         ct, verbose = "00:05", False
     for h, val in (("edit_checkin", ct),):
         if _state.get(h):
@@ -989,7 +989,7 @@ def _settings_save():
                 valid = False
         if not valid:
             _hint_show("时间格式无效：请输入 HH:MM（00:00–23:59），未保存")
-            _host_log("settings save rejected: %s=%r" % (key, text))
+            _host_log("设置写入被拒：%s=%r" % (key, text))
             return
         vals[key] = "%02d:%02d" % (hh, mm)
     if _state.get("chk_verbose"):
@@ -1014,12 +1014,12 @@ def _settings_save():
         if "host_verbose" in vals:
             global _HOST_VERBOSE
             _HOST_VERBOSE = vals["host_verbose"]
-        _host_log("settings saved: %s" % vals)
+        _host_log("设置已保存：%s" % vals)
         # 开关打开后，本行及后续流水立即落盘；关闭时本行也不再出现
         _host_dbg("settings applied: host_verbose=%s" % _host_verbose())
         _hint_show("设置已保存；时间于下一个唤醒周期生效（≤60 秒），日志开关即时生效")
     except (OSError, ValueError) as e:
-        _host_log("settings save failed: %s" % e)
+        _host_log("设置写入失败：%s" % e)
         _hint_show("设置保存失败，请检查日志")
 
 
@@ -1174,7 +1174,7 @@ def _main_proc(hwnd, msg, wp, lp):
     """GUI 主窗口过程：右上角关闭（X）仅隐藏到托盘，不退出程序。"""
     if msg == WM_CLOSE:
         U.ShowWindow(hwnd, SW_HIDE)
-        _host_log("gui closed to tray (X)")
+        _host_log("窗口已关闭至托盘（X）")
         return 0
     if msg == WM_SIZE:
         _layout()
@@ -1208,7 +1208,7 @@ def _main_proc(hwnd, msg, wp, lp):
             _refresh_log()
             _hint_expire()  # 浮层提示 2 秒自动清除
         except Exception as e:
-            _host_log("gui refresh failed: %r" % (e,))
+            _host_log("界面刷新失败：%r" % (e,))
         return 0
     return U.DefWindowProcW(hwnd, msg, wp, lp)
 
@@ -1402,7 +1402,7 @@ def _single_instance():
 
 def main():
     if not _single_instance():
-        _host_log("another instance is running, exit")
+        _host_log("已有实例运行，退出")
         U.MessageBoxW(None, "WorkBuddy 自动签到已在运行。\n"
                       "请从系统托盘图标打开窗口。",
                       "WorkBuddy 自动签到",
@@ -1540,7 +1540,7 @@ def main():
     big_icon = (_tray_hicon(32, 32)
                 or U.LoadIconW(None, IDI_APPLICATION))
     gui = _create_gui(inst, big_icon)
-    _host_log("host ready hwnd=%s tray_add=%s v4=%s gui=%s err=%s"
+    _host_log("宿主就绪 hwnd=%s tray_add=%s v4=%s gui=%s err=%s"
               % (hwnd, added, versioned, gui, ctypes.get_last_error()))
     # Ctrl+F 加速键（通用惯例）：焦点在任何控件上都触发，GUI_ACCEL_FIND
     # 命令经 WM_COMMAND 到达 _main_proc → _search_show（浮层唤出）。
@@ -1563,7 +1563,7 @@ def main():
         U.TranslateMessage(ctypes.byref(m))
         U.DispatchMessageW(ctypes.byref(m))
     # 消息循环退出自证：静默退出（非托盘「退出程序」）在此留痕
-    _host_log("host loop ended (WM_QUIT or GetMessageW error)")
+    _host_log("宿主消息循环结束（WM_QUIT 或 GetMessageW error）")
 
 
 if __name__ == "__main__":

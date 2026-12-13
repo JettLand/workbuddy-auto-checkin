@@ -4,6 +4,18 @@
 
 ---
 
+## v3.20.2（2026-12-13）
+
+**日志描述文案中文化（方案甲＋：保留诊断锚点，仅翻描述性英文）**
+
+- **缘起**：阁主读日志发现同为 `[activation] skipped` 语义一条中文 `(当日已激活)`、一条英文 `(score=316 already active)`，要求全量收敛为中文并扫描其余待收敛部分；复审时指出计划书未按 `universal-construction-plan` 编制，已加载真源重构并按阁主「研判辅助诊断日志是否保留原文」指示调整方案。
+- **方案（甲＋）**：放弃「全中文＋显式 tag」，改为**保留英文诊断锚点**（tag 前缀 `redeem`/`activation`/`settle` 等、状态值 `ok/MISSING/invalid/already/token_invalid`、协议占位符 `code=`/`RAW:`/`HTTP=`/`made`/`granted`/`kind`、调度词 `next run`/`trigger`），仅翻译其后的描述性英文为简短中文（如 `(fields missing)`→`（字段缺失）`、`already active`→`当日已活跃`、`waiting for activity to light up`→`等待活跃度点亮`）。三重收益：`_infer_tag` 靠保留前缀继续工作→归类零漂移；README/CHANGELOG 的 grep 引用串无需改；描述语言统一、消除中英混杂观感。
+- **改动**：`growth.py` 13 处、`payload.py` 11 处、`tray_host.py` 17 处（host.log），共 41 处描述性文案；零 import、零结构变更、`daemon started` GUI marker 与所有 `RAW:` 原文、`【成功】` 日志、`_note` 中文 detail 不动。
+- **验证**：py_compile 三文件全绿、全 LF；diff 核对 41 改动行全为日志行、零逻辑污染；tag 一致性探针 24/24（改造前后 `_infer_tag` 归类逐条一致、零 `[misc]` 漂移）；回源三文件 sha256 与副本一致。冻结 exe 隔离副本实跑因全局单实例锁占用未启动（无同名进程但内核对象 ALREADY_EXISTS，未清理内核对象、未碰生产）；本次仅外置脚本文案、零 import/结构变更，冻结加载链路沿用 v3.20.0 结论。
+- **边界**：纯文案收敛、业务行为零变化；推送由阁主手动。
+
+---
+
 ## v3.20.1（2026-12-13）
 
 **补登 skipped 判据顺序修正**（业务结果不变，仅原因归类更准）

@@ -73,7 +73,7 @@ def _alert(title, msg, tag):
         return
     try:
         notify(title, msg)
-        log("alert -> tray balloon sent (%s)" % tag)
+        log("alert -> 托盘气泡已发（%s）" % tag)
     except Exception as e:
         log("alert ERROR %s: %s" % (type(e).__name__, e))
 
@@ -115,7 +115,7 @@ def _save_config(updates, cfg=None):
         os.replace(tmp, RUNTIME_FILE)
         return True
     except (OSError, ValueError) as e:
-        log("runtime write failed: %s" % e)
+        log("runtime 写入失败：%s" % e)
         return False
 
 
@@ -237,9 +237,9 @@ def _turing_params(cfg):
                   "turing_product_version": ver}
         # 不传 cfg：从磁盘重读再合并，避免覆盖 GUI「确认保存」并发写入的时点键
         if _save_config(params):
-            log("turing params discovered at %s -> runtime updated" % root)
+            log("turing 参数发现于 %s -> runtime 已更新" % root)
         else:
-            log("turing config write failed (discovery at %s)" % root)
+            log("turing 配置写入失败（发现于 %s）" % root)
         cfg.update(params)
         return (new_addon, cid, name, ver)
     if addon and os.path.isdir(addon):
@@ -247,7 +247,7 @@ def _turing_params(cfg):
         return (addon, int(cfg.get("turing_channel_id") or 109144),
                 str(cfg.get("turing_product_name") or "WorkBuddy"),
                 str(cfg.get("turing_product_version") or "5.12.3"))
-    log("turing discovery failed entirely")
+    log("turing 发现完全失败")
     _alert("WorkBuddy 自动签到",
            "图灵盾参数自动发现失败，今日签到可能不计入活动日历，"
            "请检查 WorkBuddy 客户端是否已安装。", "turing")
@@ -426,7 +426,7 @@ def _warn_token_expiry(deadline, remain):
         return
     if remain <= 7 and not _EXPIRY_LOG_WARNED:
         _EXPIRY_LOG_WARNED = True
-        log("token expiry warning: expires %s, %.2f days remaining (<=7d)"
+        log("token expiry warning: expires %s，剩余 %.2f 天（<=7d）"
             % (deadline, remain))
     if remain <= 1 and not _EXPIRY_WARNED:
         _EXPIRY_WARNED = True
@@ -441,18 +441,18 @@ def run_once(cfg, identity):
     token, uid, domain = identity
     deadline, remain = _token_expiry_info(cfg)
     if deadline:
-        log("login token expiry: %s (%.2f days remaining)"
+        log("login token expiry: %s（剩余 %.2f 天）"
             % (deadline, remain))
     else:
         log("login token expiry: unavailable")
     _warn_token_expiry(deadline, remain)
-    log("identity source: %s" % wbcredential._LAST_IDENTITY_SOURCE)
+    log("identity 来源：%s" % wbcredential._LAST_IDENTITY_SOURCE)
     base = (cfg.get("api_base") or "").rstrip("/")
     headers = checkin_headers(cfg, device_token(cfg))
     if headers.get("X-Device-Token"):
         log("device token ready len=%d" % len(headers["X-Device-Token"]))
     else:
-        log("device token unavailable; posting without it")
+        log("device token unavailable；不携带令牌发送")
     # 服务端有效期检测：状态端点（复用同一 Bearer）若齐全地以 401/403
     # 拒绝、且无任何 200，判登录令牌在服务端已失效——提前短路，不发无效
     # 签到 POST。网络错误 code=0 不参与判定；任一 200 即视为令牌有效。
@@ -473,7 +473,7 @@ def run_once(cfg, identity):
             return "already"
         break
     if auth_rejected and not auth_accepted:
-        log("token validity -> invalid (server 401/403 on status endpoints)")
+        log("token validity -> invalid（服务端状态端点 401/403）")
         return "token_invalid"
     for path in cfg.get("checkin_paths") or []:
         code, text = post(base + path, token, uid, domain, headers)
@@ -579,7 +579,7 @@ def _retry_network(cfg):
         nxt = next_run_at(cfg)  # 复审补：让位判断基于可配置签到时点
         if (datetime.datetime.now()
                 + datetime.timedelta(seconds=wait)) >= nxt:
-            log("retry aborted: next schedule %s within wait window"
+            log("retry aborted: next schedule %s 落在等待窗口内"
                 % nxt.strftime("%Y-%m-%d %H:%M:%S"))
             return None
         time.sleep(wait)

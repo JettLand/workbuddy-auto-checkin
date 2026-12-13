@@ -117,13 +117,13 @@ def _redeem_attempt(identity, cfg):
         if (not isinstance(tiers, list) or not tiers
                 or not any(v in ("available", "claimed", "locked")
                            for v in statuses.values())):
-            log("redeem status unavailable (fields missing)")
+            log("redeem status unavailable（字段缺失）")
             return "error", _granted
         log("redeem status: 7d=%s 14d=%s 28d=%s" % (
             statuses["tier_7d_status"], statuses["tier_14d_status"],
             statuses["tier_28d_status"]))
     elif code in (401, 403) or code == 0:
-        log("redeem status skipped (token/network, code=%s)" % code)
+        log("redeem status skipped（令牌/网络，code=%s）" % code)
         return "error", _granted
     else:
         log("redeem status unavailable (HTTP %s)" % code)
@@ -161,21 +161,21 @@ def _redeem_attempt(identity, cfg):
                         continue
                 except Exception:
                     pass
-                log("redeem %s POST 200 but code!=0" % tier)
+                log("redeem %s POST 200 但 code!=0" % tier)
                 return "error", _granted
             if rcode == 403:
                 any_pending = True  # 天数不足＝等待点亮，与 locked 同类
                 continue
             if rcode == 409:
                 continue  # 已兑换，业务常态
-            log("redeem %s POST failed (code=%s)" % (tier, rcode))
+            log("redeem %s POST 失败（code=%s）" % (tier, rcode))
             return "error", _granted
         if status == "locked":
             any_pending = True
     if any_success:
         return "success", _granted
     if any_pending:
-        log("redeem pending (waiting for activity to light up)")
+        log("redeem pending（等待活跃度点亮）")
         return "pending", _granted
     return "success", _granted  # 全部 claimed（历史已领）
 
@@ -338,12 +338,12 @@ def _makeup_tick(cfg):
                     continue
             except Exception:
                 pass
-            log("makeup POST 200 but code!=0 target=%s RAW: %s" % (d, rtext))
+            log("makeup POST 200 但 code!=0 target=%s RAW: %s" % (d, rtext))
             break
         if rcode == 400 and "no makeup needed" in (rtext or ""):
             _note("makeup", "skipped", "无需补登", by_detail=True)
             continue
-        log("makeup POST failed target=%s code=%s RAW: %s" % (d, rcode, rtext))
+        log("makeup POST 失败 target=%s code=%s RAW: %s" % (d, rcode, rtext))
         break
     return made
 
@@ -376,7 +376,7 @@ def _activation_do(cfg, identity):
         score = today.get("score") or 0
         if active is True or (active is None and isinstance(score, (int, float))
                               and score > 0):
-            log("activation skipped (score=%s already active)" % score)
+            log("activation skipped（score=%s 当日已活跃）" % score)
             return True  # 已激活，视为本机会点完成（不写、不重试）
     else:
         # 活跃度接口不可用：不盲目发对话，留待下个机会点（只记日志）
@@ -399,7 +399,7 @@ def _activation_do(cfg, identity):
             pass
     log("activation step1 create conv HTTP=%s id=%s RAW: %s" % (c1, conv_id, t1))
     if not conv_id:
-        log("activation ABORT (no conversation id)")
+        log("activation ABORT（无会话 id）")
         return False
 
     # ② chat/completions 流式读到 [DONE]
@@ -434,7 +434,7 @@ def _activation_do(cfg, identity):
     log("activation step2 chat HTTP=%s done=%s mid=%s" %
         (c2, state["done"], state["mid"]))
     if c2 != 200 or not (state["done"] or state["mid"]):
-        log("activation step2 FAILED, abort report")
+        log("activation step2 FAILED，中止上报")
         return False
 
     # ③ /v2/report 三类事件上报（活跃计分关键）
@@ -501,7 +501,7 @@ def _activation_tick(cfg):
         _ACTIVATION_DONE_DATE = today
         log("activation done")
     else:
-        log("activation FAILED (no retry)")
+        log("activation FAILED（不重试）")
 
 def _settle_tick(cfg):
     """补登↔兑换收敛循环：先补后兑跑到不动点（v3.19.0）。
@@ -525,10 +525,10 @@ def _settle_tick(cfg):
         total_granted += granted
         log("settle round %d: made=%d granted=%d kind=%s" % (rnd, made, granted, kind))
         if made == 0 and granted == 0:
-            log("settle converged at round %d (no progress)" % rnd)
+            log("settle converged at round %d（无进展）" % rnd)
             break
         if kind == "error" and made == 0:
-            log("settle stopped at round %d (token/network error)" % rnd)
+            log("settle stopped at round %d（令牌/网络异常）" % rnd)
             break
     else:
         log("settle reached max rounds %d" % SETTLE_MAX_ROUNDS)
