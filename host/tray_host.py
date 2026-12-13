@@ -164,6 +164,8 @@ GUI_EDIT_CHECKIN_TIME = 2006   # 签到时间输入框
 GUI_BTN_SAVE = 2008            # 确认保存按钮
 GUI_LBL_CHECKIN_TIME = 2009    # 签到时间文字标签
 GUI_CHK_VERBOSE = 2011         # GUI 流水日志开关勾选框
+GUI_CHK_AUTOSTART = 2012       # 开机自启动勾选框（与托盘菜单同源，读写注册表）
+GUI_CHK_AUTOSTART_BG = 2013    # 开机后台运行勾选框（依赖自启动，写 runtime）
 BS_AUTOCHECKBOX = 0x3
 BM_GETCHECK = 0xF0
 BM_SETCHECK = 0xF1
@@ -225,6 +227,7 @@ _state = {"nid": None, "gui": None, "tab": None,
           "edit_cur": None, "edit_hist": None,
           "edit_checkin": None, "btn_save": None,
           "lbl_checkin": None, "chk_verbose": None,
+          "chk_autostart": None, "chk_autostart_bg": None,
           "search": None, "btn_next": None, "btn_prev": None,
           "btn_close": None, "hint": None, "hint_popup": None,
           "hfont_tab": None, "search_prev": None,
@@ -553,7 +556,8 @@ def _show_tab():
     if _state["edit_hist"]:
         U.ShowWindow(_state["edit_hist"], SW_SHOW if idx == 1 else SW_HIDE)
     for k in ("edit_checkin", "btn_save",
-              "lbl_checkin", "chk_verbose"):
+              "lbl_checkin", "chk_verbose",
+              "chk_autostart", "chk_autostart_bg"):
         if _state.get(k):
             U.ShowWindow(_state[k], SW_SHOW if idx == 2 else SW_HIDE)
     if idx == 2:
@@ -569,6 +573,28 @@ def _show_tab():
     else:
         _scroll_end(e)
         _repaint_now(e)
+
+
+def _ctl_text_w(hwnd):
+    """量控件文字像素宽（复用气泡测量法）：WM_GETTEXT 取文字、取控件
+    HDC 与字体，GetTextExtentPoint32W 实测。异常返回 0（布局侧加固定余量）。"""
+    try:
+        n = U.SendMessageW(hwnd, WM_GETTEXTLENGTH, 0, 0)
+        if not n:
+            return 0
+        buf = ctypes.create_unicode_buffer(n + 1)
+        # SendMessageW.argtypes 第 4 参是 LPARAM(整数)，缓冲须转整数地址传入
+        U.SendMessageW(hwnd, WM_GETTEXT, n + 1,
+                       ctypes.cast(buf, ctypes.c_void_p).value)
+        hdc = U.GetDC(hwnd)
+        if _state.get("hfont_tab"):
+            G.SelectObject(hdc, _state["hfont_tab"])
+        sz = w.POINT(0, 0)  # SIZE 与 POINT 同布局
+        G.GetTextExtentPoint32W(hdc, buf, n, ctypes.byref(sz))
+        U.ReleaseDC(hwnd, hdc)
+        return sz.x
+    except Exception:
+        return 0
 
 
 def _layout():
@@ -615,31 +641,35 @@ def _layout():
             U.MoveWindow(e, r.left, r.top + bar_h, r.right - r.left,
                          r.bottom - r.top - bar_h, True)
     # 设置页控件布局（idx==2 才显示，其余页隐藏不占位）：
-    # 每行「文字标签 + 输入框」成组、整体水平居中；「确认保存」按钮
-    # 单独一行水平居中且下置；整块在内容区内垂直居中，随窗口自适应。
+    # 全控件共用统一左边缘 x0（内容区整体居中），避免签到时间组与勾选框
+    # 各自居中造成勾选框相对窗口右偏；整块垂直居中，随窗口自适应。
     if _state.get("edit_checkin"):
         cw2 = r.right - r.left
         ch2 = r.bottom - r.top
-        lw, iw, gap, ih = 100, 96, 12, 26  # 标签宽 / 输入框宽 / 间距 / 控件高
-        group_w = lw + gap + iw
-        gx = r.left + (cw2 - group_w) // 2  # 每组水平居中起点
-        row_step = ih + m * 5               # 行纵向间距
-        chk_w = 240                         # 勾选框宽（雅黑下该标签文字约 208px＋方框与间距）
-        btn_gap = m * 8                     # 按钮与最后一行的间距（下置）
-        block_h = row_step + ih + btn_gap + ih
+        lw, iw, gap, ih = 90, 150, 12, 26  # 标签宽 / 输入框宽 / 间距 / 控件高
+        checks = ("chk_verbose", "chk_autostart", "chk_autostart_bg")
+        # 勾选框宽按文字实测动态推导：贴合文字，避免宽控件露出大块灰底
+        chk_ws = [_ctl_text_w(_state[k]) + 36 if _state.get(k) else 0
+                  for k in checks]  # 36=方框+左右留白
+        content_w = max([lw + gap + iw] + chk_ws)
+        x0 = r.left + (cw2 - content_w) // 2  # 统一左边缘（内容区水平居中）
+        row_step = ih + 14                   # 行纵向间距（较紧凑）
+        btn_gap = 20                         # 按钮与最后一行的间距
+        block_h = row_step * len(checks) + ih + btn_gap + ih
         y0 = r.top + max(m * 2, (ch2 - block_h) // 2) + bar_h
         lbl, edt, ry = "lbl_checkin", "edit_checkin", y0
         if _state.get(lbl):
-            U.MoveWindow(_state[lbl], gx, ry, lw, ih, True)
-        U.MoveWindow(_state[edt], gx + lw + gap, ry, iw, ih, True)
-        if _state.get("chk_verbose"):
-            U.MoveWindow(_state["chk_verbose"], gx,
-                         y0 + row_step, chk_w, ih, True)
+            U.MoveWindow(_state[lbl], x0, ry, lw, ih, True)
+        U.MoveWindow(_state[edt], x0 + lw + gap, ry, iw, ih, True)
+        for i, key in enumerate(checks):
+            if _state.get(key):
+                U.MoveWindow(_state[key], x0,
+                             y0 + row_step * (i + 1), chk_ws[i], ih, True)
         if _state.get("btn_save"):
             bw = 120
-            bx = r.left + (cw2 - bw) // 2
+            bx = x0 + (content_w - bw) // 2  # 按钮在内容区内居中
             U.MoveWindow(_state["btn_save"], bx,
-                         y0 + row_step + ih + btn_gap, bw, ih, True)
+                         y0 + row_step * len(checks) + ih + btn_gap, bw, ih, True)
 
 
 def _restore():
@@ -703,10 +733,16 @@ ERROR_FILE_NOT_FOUND = 2
 
 def _autostart_cmd():
     """自启动命令动态推导：冻结态为 exe 本体（boot 逻辑已冻结在内）；
-    源码态为 python 调 boot.py（含缺失文件诊断）。含空格路径加引号。"""
+    源码态为 python 调 boot.py（含缺失文件诊断）。含空格路径加引号。
+    「开机后台运行」开启时追加 --background 参数：该参数仅由注册表
+    Run 项携带（手动启动不带），tray_host 据此在启动期决定是否隐藏窗口。
+    """
+    bg = bool(_read_cfg().get("autostart_background"))
+    tail = " --background" if bg else ""
     if getattr(sys, "frozen", False):
-        return '"%s"' % sys.executable
-    return '"%s" "%s"' % (sys.executable, os.path.join(_base(), "boot.py"))
+        return '"%s"%s' % (sys.executable, tail)
+    return '"%s" "%s"%s' % (sys.executable,
+                            os.path.join(_base(), "boot.py"), tail)
 
 
 def _autostart_enabled():
@@ -745,6 +781,11 @@ def _autostart_toggle():
     try:
         _autostart_set(on)
         _host_log("开机自启 -> %s" % ("on" if on else "off"))
+        # 与设置页勾选框保持同源：菜单切换后回填勾选态并重算依赖锁定。
+        if _state.get("chk_autostart"):
+            U.SendMessageW(_state["chk_autostart"], BM_SETCHECK,
+                           BST_CHECKED if on else 0, 0)
+        _autostart_lock_sync()
         _balloon("开机自启动", "已开启，下次开机自动运行" if on else "已关闭")
     except OSError as e:
         _host_log("开机自启失败：%s" % e)
@@ -947,25 +988,47 @@ def _read_cfg():
     return merged
 
 
+def _autostart_lock_sync():
+    """按「开机自启动」勾选态锁定/解锁「开机后台运行」勾选框（依赖联动）。
+
+    自启动关闭时后台运行无意义，禁用勾选框使其不可设置；值本身在保存时
+    强制写 false，避免残留 true 在未来开启自启动时意外生效。
+    """
+    ca, cb = _state.get("chk_autostart"), _state.get("chk_autostart_bg")
+    if not ca or not cb:
+        return
+    on = U.SendMessageW(ca, BM_GETCHECK, 0, 0) == BST_CHECKED
+    U.EnableWindow(cb, 1 if on else 0)
+
+
 def _settings_load():
-    """读 config 的签到时间填设置页输入框；缺字段回落默认值。
+    """读 config 回填签到时间输入框与三个开关，并同步开机后台运行的依赖锁定。
 
     仅在切到设置页时调用——不覆盖用户输入（输入/失焦/切页均不写盘，
-    只有点「确认保存」才落盘）。
+    只有点「确认保存」才落盘）。开机自启动勾选态取自注册表（与托盘菜单同源），
+    开机后台运行取自 runtime。
     """
     try:
         cfg = _read_cfg()
         ct = cfg.get("checkin_time") or "00:05"
         verbose = bool(cfg.get("host_verbose"))
+        bg = bool(cfg.get("autostart_background"))
     except (OSError, ValueError) as e:
         _host_log("设置载入失败：%s" % e)
-        ct, verbose = "00:05", False
+        ct, verbose, bg = "00:05", False, False
     for h, val in (("edit_checkin", ct),):
         if _state.get(h):
             U.SetWindowTextW(_state[h], val)
-    if _state.get("chk_verbose"):
-        U.SendMessageW(_state["chk_verbose"], BM_SETCHECK,
-                       BST_CHECKED if verbose else 0, 0)
+    for h, val in (("chk_verbose", verbose),
+                   ("chk_autostart_bg", bg)):
+        if _state.get(h):
+            U.SendMessageW(_state[h], BM_SETCHECK,
+                           BST_CHECKED if val else 0, 0)
+    auto = _autostart_enabled()
+    if _state.get("chk_autostart"):
+        U.SendMessageW(_state["chk_autostart"], BM_SETCHECK,
+                       BST_CHECKED if auto else 0, 0)
+    _autostart_lock_sync()
 
 
 def _settings_save():
@@ -995,6 +1058,18 @@ def _settings_save():
     if _state.get("chk_verbose"):
         got = U.SendMessageW(_state["chk_verbose"], BM_GETCHECK, 0, 0)
         vals["host_verbose"] = bool(got == BST_CHECKED)
+    # 自启动勾选态取自复选框（与注册表同源），后台运行取自复选框。
+    # 自启动关闭时后台运行强制写 false：依赖锁定下该框禁用，且防止残留 true
+    # 在未来重新开启自启动时意外令开机进入后台模式。
+    want_auto = False
+    if _state.get("chk_autostart"):
+        want_auto = U.SendMessageW(
+            _state["chk_autostart"], BM_GETCHECK, 0, 0) == BST_CHECKED
+    want_bg = False
+    if _state.get("chk_autostart_bg"):
+        want_bg = (want_auto and U.SendMessageW(
+            _state["chk_autostart_bg"], BM_GETCHECK, 0, 0) == BST_CHECKED)
+    vals["autostart_background"] = bool(want_bg)
     try:
         rp = _runtime_path()
         try:
@@ -1015,6 +1090,14 @@ def _settings_save():
             global _HOST_VERBOSE
             _HOST_VERBOSE = vals["host_verbose"]
         _host_log("设置已保存：%s" % vals)
+        # 注册表自启动联动：runtime 先落盘，_autostart_cmd 才能读到最新
+        # autostart_background 生成带/不带 --background 的正确命令。
+        # 无条件重写（含关闭时删值）：保证命令标志与设置页勾选态始终一致。
+        try:
+            _autostart_set(want_auto)
+            _host_log("开机自启(设置页) -> %s" % ("on" if want_auto else "off"))
+        except OSError as e:
+            _host_log("开机自启(设置页)失败：%s" % e)
         # 开关打开后，本行及后续流水立即落盘；关闭时本行也不再出现
         _host_dbg("settings applied: host_verbose=%s" % _host_verbose())
         _hint_show("设置已保存；时间于下一个唤醒周期生效（≤60 秒），日志开关即时生效")
@@ -1189,6 +1272,8 @@ def _main_proc(hwnd, msg, wp, lp):
             _search_hide()
         elif cid == GUI_BTN_SAVE and code == BN_CLICKED:
             _settings_save()  # 唯一写盘入口：仅此按钮触发
+        elif cid == GUI_CHK_AUTOSTART and code == BN_CLICKED:
+            _autostart_lock_sync()  # 勾选变化即时锁定/解锁后台框（未写盘）
         elif cid == GUI_ACCEL_FIND:  # Ctrl+F 唤出检索浮层（设置页屏蔽）
             if _tab_sel() != 2:
                 _search_show()
@@ -1250,10 +1335,16 @@ def _create_gui(inst, hicon):
     wc.hbrBackground = ctypes.c_void_p(6)  # (HBRUSH)(COLOR_WINDOW+1)
     wc.lpszClassName = "WBMain"
     U.RegisterClassExW(ctypes.byref(wc))
+    # 开机后台运行：仅注册表 Run 项携带 --background（手动启动不带），
+    # 据此令主窗口隐藏启动，托盘图标与 payload 线程照常工作，用户可从
+    # 托盘「还原窗口」唤回。
+    bg_hidden = "--background" in sys.argv[1:]
     gui = U.CreateWindowExW(0, "WBMain", "WorkBuddy 自动签到",
-                            WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+                            WS_OVERLAPPEDWINDOW | (0 if bg_hidden else WS_VISIBLE),
                             0, 0, GUI_W, GUI_H,
                             None, None, inst, None)
+    if bg_hidden:
+        _host_log("开机后台运行：主窗口隐藏启动")
     tab = U.CreateWindowExW(0, "SysTabControl32", None,
                             WS_CHILD | WS_VISIBLE,
                             0, 0, 0, 0, gui, None, inst, None)
@@ -1301,10 +1392,19 @@ def _create_gui(inst, hicon):
     chk_verbose = U.CreateWindowExW(0, "BUTTON", "记录 GUI 流水日志（排障用）",
                                     WS_CHILD | BS_AUTOCHECKBOX,
                                     0, 0, 0, 0, gui, GUI_CHK_VERBOSE, inst, None)
+    chk_autostart = U.CreateWindowExW(0, "BUTTON", "开机自启动",
+                                      WS_CHILD | BS_AUTOCHECKBOX,
+                                      0, 0, 0, 0, gui, GUI_CHK_AUTOSTART, inst, None)
+    chk_autostart_bg = U.CreateWindowExW(
+        0, "BUTTON", "开机后台运行（需先开启开机自启动）",
+        WS_CHILD | BS_AUTOCHECKBOX,
+        0, 0, 0, 0, gui, GUI_CHK_AUTOSTART_BG, inst, None)
     btn_save = U.CreateWindowExW(0, "BUTTON", "确认保存",
                                  WS_CHILD,
                                  0, 0, 0, 0, gui, GUI_BTN_SAVE, inst, None)
     _state["chk_verbose"] = chk_verbose
+    _state["chk_autostart"] = chk_autostart
+    _state["chk_autostart_bg"] = chk_autostart_bg
     _state["lbl_checkin"] = lbl_checkin
     _state["edit_checkin"] = edit_checkin
     _state["btn_save"] = btn_save
@@ -1354,7 +1454,8 @@ def _create_gui(inst, hicon):
                               DEFAULT_CHARSET, 0, 0, 0, 0, GUI_TAB_FONT_FACE)
     U.SendMessageW(tab, WM_SETFONT, hfont_tab, 1)
     U.SendMessageW(search, WM_SETFONT, hfont_tab, 1)
-    for b in (btn_next, btn_prev, btn_close, btn_save, chk_verbose):
+    for b in (btn_next, btn_prev, btn_close, btn_save, chk_verbose,
+              chk_autostart, chk_autostart_bg):
         U.SendMessageW(b, WM_SETFONT, hfont_tab, 1)
     for e in (edit_checkin,):
         U.SendMessageW(e, WM_SETFONT, hfont_tab, 1)
@@ -1445,6 +1546,8 @@ def main():
     U.DestroyMenu.argtypes = [w.HMENU]
     U.DestroyWindow.argtypes = [w.HWND]
     U.ShowWindow.argtypes = [w.HWND, ctypes.c_int]
+    U.EnableWindow.restype = w.BOOL
+    U.EnableWindow.argtypes = [w.HWND, w.BOOL]
     U.PostQuitMessage.argtypes = [ctypes.c_int]
     U.PeekMessageW.restype = w.BOOL
     U.PeekMessageW.argtypes = [ctypes.POINTER(MSG), w.HWND, w.UINT,
