@@ -2,7 +2,7 @@
 
 > WorkBuddy 每日积分签到（仅 Windows）：自 v3.0.0 起由独立后台常驻程序执行，不依赖客户端运行、内置签到或自动化任务。
 
-- 版本：**v3.19.0**
+- 版本：**v3.19.1**
 - 许可：**MIT**
 - 平台：Windows 10 / 11
 
@@ -178,10 +178,11 @@ exe 为构筑产物（`host/*.exe` 已被 `.gitignore` 排除）。漏配 `--hid
 | `[redeem]` | 连登兑换状态、到账原文（收敛循环内） |
 | `[makeup]` | 连登断档补登：候选取最近、成功原文、无卡/无断档/竞争跳过 |
 | `[activation]` | 拟真对话激活三段式（建会话／chat 流／事件上报）、成功与失败 |
+| `[settle]` | 补登↔兑换收敛循环：每轮补/兑结果、收敛与止循环结论 |
 | `[cred]` | 登录令牌、设备令牌（图灵盾）、凭证来源 |
 | `[sched]` | 启动、下次运行、触发结果、重试、告警通道等调度项 |
 
-**机会点决策日志**（判断「今天到底查没查」）：每次启动与到点各跑一轮同一流程，结论看 `daemon.log` 的 `startup trigger`／`schedule trigger` 与 `settle round N: made=X granted=Y kind=Z`、`settle converged at round N (no progress)`（本轮补 0 兑 0 正常收敛）、`settle done: made=X granted=Y`。若某天完全没有 `[redeem]`/`[activation]`/`settle` 结论行，核对程序当日是否启动过。兑换成功会额外记一行 `redeem … RAW:` 完整响应原文，用于核对到账字段名。
+**机会点决策日志**（判断「今天到底查没查」）：每次启动与到点各跑一轮同一流程，结论看 `daemon.log` 的 `startup trigger`／`schedule trigger` 与 `[settle] settle round N: made=X granted=Y kind=Z`、`[settle] settle converged at round N (no progress)`（本轮补 0 兑 0 正常收敛）、`[settle] settle done: made=X granted=Y`。若某天完全没有 `[redeem]`/`[activation]`/`[settle]` 结论行，核对程序当日是否启动过。兑换成功会额外记一行 `redeem … RAW:` 完整响应原文，用于核对到账字段名。
 
 两份日志每天首次 daemon 写入时裁剪至最近 30 自然日（历史 `T` 分隔归一为空格、tmp 原子替换）。**GUI 流水调试**：切到「设置」页勾选「记录 GUI 流水日志（排障用）」并点「确认保存」，`host.log` 当次运行即恢复 `layout`／`tray cb`／`menu items`／`find-*` 等逐条流水（无需重启）；排障结束取消勾选再保存即停。该开关落在 `config.host_verbose`，设置页切页时回填当前状态。
 

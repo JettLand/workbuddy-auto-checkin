@@ -30,6 +30,7 @@ _TAG_RULES = (
     ("checkin", "checkin"), ("verify", "checkin"),
     ("redeem", "redeem"), ("makeup", "makeup"),
     ("activation", "activation"), ("activity", "activity"),
+    ("settle", "settle"),
     ("turing", "cred"), ("device token", "cred"), ("identity", "cred"),
     ("login token", "cred"), ("token", "cred"),
     ("daemon started", "sched"),
