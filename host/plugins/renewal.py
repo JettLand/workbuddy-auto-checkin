@@ -36,10 +36,33 @@ def _expiry_days(cfg):
     return remain
 
 
+def _find_field(obj, names):
+    """递归查找字段名，返回首个非空值；兼容 data / data.data 等任意包装层级。
+
+    实测换发响应字段路径与速查表 §6.4 的 data.data 视图可能不一致（HTTP 原始
+    响应或为单层 data），故不赌固定层级——按字段名深度优先搜索，命中即返回。
+    """
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            if k in names and v not in (None, "", 0, False):
+                return v
+        for v in obj.values():
+            found = _find_field(v, names)
+            if found is not None:
+                return found
+    elif isinstance(obj, list):
+        for v in obj:
+            found = _find_field(v, names)
+            if found is not None:
+                return found
+    return None
+
+
 def _do_exchange(cfg, refresh_jwt, domain):
     """真实换发：POST {endpoint}/v2/plugin/auth/token/refresh，空体、头传递。
 
-    返回 (new_access, new_refresh, expires_in, refresh_expires_in)；
+    返回 (new_access, new_refresh, expires_in, refresh_expires_in, session_state)；
+    session_state 可为 None（旧服务端不返回时保留原值）。
     非 200 / code != 0 / 字段缺失抛异常，由 guard 转 failed。
     """
     endpoint = _renewal_endpoint(cfg)
@@ -57,14 +80,15 @@ def _do_exchange(cfg, refresh_jwt, domain):
     obj = json.loads(text) or {}
     if obj.get("code") != 0:
         raise RuntimeError("换发 code=%s" % obj.get("code"))
-    data = (obj.get("data") or {}).get("data") or {}
-    new_access = data.get("accessToken")
-    new_refresh = data.get("refreshToken")
+    new_access = _find_field(obj, {"accessToken", "access_token"})
+    new_refresh = _find_field(obj, {"refreshToken", "refresh_token"})
     if not new_access or not new_refresh:
         raise RuntimeError("换发响应缺令牌字段")
-    exp_in = int(data.get("expiresIn") or 2419200)
-    ref_exp_in = int(data.get("refreshExpiresIn") or 2591999)
-    return new_access, new_refresh, exp_in, ref_exp_in
+    exp_in = int(_find_field(obj, {"expiresIn", "expires_in"}) or 2419200)
+    ref_exp_in = int(_find_field(obj, {"refreshExpiresIn", "refresh_expires_in"})
+                     or 2591999)
+    session_state = _find_field(obj, {"sessionState", "session_state"})
+    return new_access, new_refresh, exp_in, ref_exp_in, session_state
 
 
 def _renewal_guard(cfg, force=False):
@@ -87,7 +111,7 @@ def _renewal_guard(cfg, force=False):
         except Exception:
             domain = "www.workbuddy.cn"
 
-        new_access, new_refresh, exp_in, ref_exp_in = _do_exchange(
+        new_access, new_refresh, exp_in, ref_exp_in, session_state = _do_exchange(
             cfg, refresh_jwt, domain)
 
         # 校验权威字段：新令牌异于旧、uid 不变（简化：新 != 旧 refresh）
@@ -97,7 +121,8 @@ def _renewal_guard(cfg, force=False):
         expires_at = now_ms + exp_in * 1000
         refresh_expires_at = now_ms + ref_exp_in * 1000
         wbcredential.write_renewed_session(
-            new_access, new_refresh, expires_at, refresh_expires_at, key_id)
+            new_access, new_refresh, expires_at, refresh_expires_at, key_id,
+            session_state)
 
         log("renew 令牌续期成功：写回新令牌对，expires +%ds" % exp_in)
         return "success"

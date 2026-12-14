@@ -447,7 +447,7 @@ def main():
     log("daemon started")
     _run("startup")
     while True:
-        cfg = _read_config()
+        cfg = _read_cfg()
         target = next_run_at(cfg)
         log("next run at " + target.strftime("%Y-%m-%d %H:%M:%S"))
         while True:
@@ -456,7 +456,7 @@ def main():
                 break
             time.sleep(min(remaining, SLEEP_SLICE_S))
             # 每次唤醒重读 config：签到时间变更即重算 target（≤60s 生效）
-            new_cfg = _read_config()
+            new_cfg = _read_cfg()
             if _schedule_from_cfg(new_cfg) != _schedule_from_cfg(cfg):
                 cfg = new_cfg
                 break

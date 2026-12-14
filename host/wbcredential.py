@@ -401,7 +401,7 @@ def read_refresh_token():
 
 
 def write_renewed_session(new_access, new_refresh, expires_at,
-                          refresh_expires_at, key_id=None):
+                          refresh_expires_at, key_id=None, session_state=None):
     """令牌换发后原子写回状态文件：仅改两个令牌信封 + 时间戳字段。
 
     AAD 与客户端编解码器逐字节一致（_aad），信封结构与实测同构：
@@ -414,6 +414,8 @@ def write_renewed_session(new_access, new_refresh, expires_at,
       new_access/new_refresh：换发返回的明文 JWT 字符串。
       expires_at/refresh_expires_at：毫秒时间戳（由 expiresIn 秒数推算）。
       key_id：可选；缺省取现 accessToken 信封 keyId（续期不改变密钥）。
+      session_state：可选；换发响应含新 sessionState 时写入，与客户端
+        storeSession 全量替换会话保持一致；None 表示保留原值。
     """
     with open(AUTH_FILE, "r", encoding="utf-8-sig") as f:
         obj = json.load(f)
@@ -447,6 +449,8 @@ def write_renewed_session(new_access, new_refresh, expires_at,
     auth["expiresAt"] = int(expires_at)
     auth["refreshExpiresAt"] = int(refresh_expires_at)
     auth["lastRefreshTime"] = int(time.time() * 1000)
+    if session_state:
+        auth["sessionState"] = session_state
     obj["auth"] = auth
 
     tmp = AUTH_FILE + ".wb.tmp"
