@@ -28,19 +28,18 @@ def _safe_name(name):
             and "/" not in name and "\\" not in name and ".." not in name)
 
 
-if not os.path.isfile(CONFIG):
-    _fatal("启动失败：同目录缺少 config.json\n\n"
-           "请将程序本体与 config.json 放在同一目录；该目录可任意改名或搬迁。\n\n"
-           "当前程序目录：" + BASE)
-try:
-    with open(CONFIG, "r", encoding="utf-8-sig") as f:
-        cfg = json.load(f)
-except Exception as e:
-    _fatal("启动失败：config.json 无法读取或格式错误（%s: %s）\n\n"
-           "当前程序目录：%s" % (type(e).__name__, e, BASE))
-
-if not isinstance(cfg, dict):
-    _fatal("启动失败：config.json 顶层须为 JSON 对象\n\n当前程序目录：" + BASE)
+# config.json 为可编辑静态种子：缺失/损坏时回退内联引导常量继续启动，
+# 业务侧默认值由外置 defaults.DEFAULT_CONFIG 兜底（payload/tray_host 加载）。
+# 引导层零新增 import——冻结 exe 严禁新增 import（既有 uuid 事故前科）。
+cfg = {}
+if os.path.isfile(CONFIG):
+    try:
+        with open(CONFIG, "r", encoding="utf-8-sig") as f:
+            loaded = json.load(f)
+        if isinstance(loaded, dict):
+            cfg = loaded
+    except (OSError, ValueError):
+        cfg = {}
 
 entry = cfg.get("entry_script", DEFAULT_ENTRY)
 required = cfg.get("required_files", list(DEFAULT_REQUIRED))

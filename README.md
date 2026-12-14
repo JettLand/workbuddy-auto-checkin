@@ -2,7 +2,7 @@
 
 > WorkBuddy 每日积分签到（仅 Windows）：自 v3.0.0 起由独立后台常驻程序执行，不依赖客户端运行、内置签到或自动化任务。
 
-- 版本：**v3.21.1**
+- 版本：**v3.22.0**
 - 许可：**MIT**
 - 平台：Windows 10 / 11
 
@@ -142,7 +142,7 @@ exe 为构筑产物（`host/*.exe` 已被 `.gitignore` 排除）。漏配 `--hid
 
 ## 配置
 
-配置分两层：**静态种子** `host/config.json`（入库，随源码分发、只读取）＋**运行时覆盖层** `host/state/runtime.json`（不入库，存图灵盾发现缓存与设置页写回的用户设置）。读时先种子后覆盖层、同名键以覆盖层为准；任一层损坏/缺失自动降级为另一层。所有写回一律进 runtime，**绝不修改种子**。种子路径可用 `WB_CHECKIN_CONFIG` 覆盖、覆盖层路径可用 `WB_CHECKIN_RUNTIME` 覆盖（默认由种子所在目录派生 `state/runtime.json`）；图灵扩展目录 `WB_CHECKIN_TURING_ADDON`、密钥缓存 `WB_CHECKIN_KEYCACHE`（默认 `%LOCALAPPDATA%\WorkBuddyCheckin\keycache.json`）亦可覆盖。**引导器例外**：`entry_script` / `required_files` 由冻结的 `boot.py` 固定读程序同目录 config，不受 `WB_CHECKIN_CONFIG` 覆盖。
+配置分三层：**静态默认源** `host/defaults.py`（入库，代码内嵌完整默认值，不可派生）→ **静态种子** `host/config.json`（入库，随源码分发、只读取）→ **运行时覆盖层** `host/state/runtime.json`（不入库，存图灵盾发现缓存与设置页写回的用户设置）。读时按此顺序同名键后者覆盖前者；任一层损坏/缺失自动跳过，**config.json 误删/损坏时仍以默认源完整启动**。默认源与种子的 12 键逐键值一致，改一处须同步另一处；三个运行时派生键（`turing_addon_dir` / `turing_product_version` / `autostart_background`）不入默认源与种子。所有写回一律进 runtime，**绝不修改种子**。种子路径可用 `WB_CHECKIN_CONFIG` 覆盖、覆盖层路径可用 `WB_CHECKIN_RUNTIME` 覆盖（默认由种子所在目录派生 `state/runtime.json`）；图灵扩展目录 `WB_CHECKIN_TURING_ADDON`、密钥缓存 `WB_CHECKIN_KEYCACHE`（默认 `%LOCALAPPDATA%\WorkBuddyCheckin\keycache.json`）亦可覆盖。**引导器例外**：`entry_script` / `required_files` 由冻结的 `boot.py` 读程序同目录 config，缺失时回退其内联引导常量（`tray_host.py` 等），不受 `WB_CHECKIN_CONFIG` 覆盖。
 
 | 字段                                                                     | 说明                                                                                              |
 | ---------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |

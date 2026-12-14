@@ -65,7 +65,7 @@ def _activity_fetch(cfg, token, uid, domain, paths, timeout=15, full=False):
     调用零改动）；full=True 时 data=完整 heatmap data（含 cells/today），
     供补登断档筛选复用，不另写 GET 遍历/漂移逻辑。
     """
-    base = (cfg.get("api_base") or "").rstrip("/")
+    base = cfg["api_base"].rstrip("/")
     headers = cfg.get("auth_headers")
     for path in paths:
         code, text = get(base + path, token, uid, domain, headers, timeout)
@@ -91,7 +91,7 @@ def _streak_fetch(cfg, identity):
     不带 X-Device-Token（红线 4，与现兑换一致）。
     """
     token, uid, domain = identity
-    base = (cfg.get("api_base") or "").rstrip("/")
+    base = cfg["api_base"].rstrip("/")
     headers = cfg.get("auth_headers")
     code, text = get(base + "/activity/growth/streak",
                      token, uid, domain, headers)
@@ -106,7 +106,7 @@ def _redeem_attempt(identity, cfg):
     """
     token, uid, domain = identity
     _granted = 0  # 兑换成功档数（收敛判据；early-return 前已定义）
-    base = (cfg.get("api_base") or "").rstrip("/")
+    base = cfg["api_base"].rstrip("/")
     headers = cfg.get("auth_headers")  # 不带 X-Device-Token（红线 4）
     code, sdata = _streak_fetch(cfg, identity)
     if code == 200:
@@ -305,7 +305,7 @@ def _makeup_tick(cfg):
         _note("makeup", "skipped", "连登状态异常", by_detail=True)
         return 0
     token, uid, domain = identity
-    paths = cfg.get("activity_paths") or ["/activity/growth/heatmap"]
+    paths = cfg["activity_paths"]
     kind, hdata = _activity_fetch(cfg, token, uid, domain, paths, full=True)
     if kind != "ok" or not isinstance(hdata, dict):
         _note("makeup", "skipped", "活跃日历异常", by_detail=True)
@@ -325,7 +325,7 @@ def _makeup_tick(cfg):
         return 0
     # v3.17.1：一轮补完当月断档（dates 已按最近优先）；受 balance 递减约束，
     # 余额耗尽即停。单张写不重试：成功/竞争继续下一张，其他失败整段停止。
-    base = (cfg.get("api_base") or "").rstrip("/")
+    base = cfg["api_base"].rstrip("/")
     headers = cfg.get("auth_headers")
     for d in dates:
         if balance <= 0:
@@ -376,7 +376,7 @@ def _activation_do(cfg, identity):
     """
     token, uid, domain = identity
     # 判据：先查活跃度，>0 即完成当日登录激活，绝不发请求（阁主约束）。
-    paths = cfg.get("activity_paths") or ["/activity/growth/heatmap"]
+    paths = cfg["activity_paths"]
     kind, today = _activity_fetch(cfg, token, uid, domain, paths)
     if kind == "ok" and isinstance(today, dict):
         active = today.get("is_active")

@@ -4,6 +4,17 @@
 
 ---
 
+## v3.22.0（2026-12-14）
+
+**config 误删/损坏兜底 + 默认值收敛至单一静态源**
+
+- **诉求**：主仓缺少 config.json 误删时的兜底机制；散落在各调用点的 `cfg.get(...) or 默认值` 需收敛；`activation_enabled` 代码 falsy 语义（缺键默认关）与文档"默认开"冲突。
+- **实现**：① 新增 `host/defaults.py` 的 `DEFAULT_CONFIG`（严格等于 config.json 12 键），作为唯一不可派生的静态默认源；② `payload._read_cfg()`/`tray_host._read_cfg()` 改为「默认源 → config.json → runtime.json」三层合并，任一层缺失/损坏跳过，config 误删仍完整启动；③ `boot.py` 引导层零新增 import，config 缺失/损坏回退其内联 `DEFAULT_ENTRY`/`DEFAULT_REQUIRED` 继续引导；④ 属默认源键的内联兜底（api_base/auth_headers/checkin_paths/checkin_status_paths/activity_paths/checkin_time/turing_channel_id/turing_product_name）收敛为下标访问，三个运行时派生键（turing_addon_dir/turing_product_version/autostart_background）白名单原样保留；⑤ `activation_enabled: true` 由默认源供给消除冲突，growth 业务判据零改动；⑥ 重打包冻结 exe 并实跑无 config 冒烟。
+- **验证**：DEFAULT_CONFIG 与 config.json 12 键双向相等、值全等；`py_compile` 全绿；坏/缺 config 下 payload 与 tray_host 均返回 12 键完整默认、runtime 覆盖生效；无 config 场景 boot rc=0 到达入口不 fatal；内联默认目标键 grep 归零（白名单除外）；冻结 exe 与分享版 bate 冒烟通过。
+- **边界**：新增能力走 minor；runtime 覆盖层角色不变（运行时产物非源）、令牌不落盘、业务判据/日志中文化/marker/RAW 零改动；推送由阁主手动。
+
+---
+
 ## v3.21.1（2026-12-14）
 
 **`redeem pending` 日志补「距下一档还差 N 天」＋接口速查表中立自足化整改**

@@ -14,6 +14,7 @@ BASE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, BASE)
 import wbcredential
 import logutil
+from defaults import DEFAULT_CONFIG
 
 CONFIG_FILE = os.environ.get("WB_CHECKIN_CONFIG") or os.path.join(
     BASE, "config.json")
@@ -79,8 +80,11 @@ def _alert(title, msg, tag):
 
 
 def _read_cfg():
-    """读静态种子 + 运行时覆盖层（runtime 优先）；坏文件降级不抛异常。"""
-    merged = {}
+    """默认源 → 静态种子 → 运行时覆盖层（后者优先）；坏文件降级不抛异常。
+
+    以 DEFAULT_CONFIG 起步，config.json 误删/损坏时仍返回完整默认配置。
+    """
+    merged = dict(DEFAULT_CONFIG)
     for path in (CONFIG_FILE, RUNTIME_FILE):
         try:
             with open(path, "r", encoding="utf-8-sig") as f:
@@ -244,8 +248,8 @@ def _turing_params(cfg):
         return (new_addon, cid, name, ver)
     if addon and os.path.isdir(addon):
         # 动态发现优先；以下仅为全败最后兜底（version 随 config 现值更新）
-        return (addon, int(cfg.get("turing_channel_id") or 109144),
-                str(cfg.get("turing_product_name") or "WorkBuddy"),
+        return (addon, int(cfg["turing_channel_id"]),
+                str(cfg["turing_product_name"]),
                 str(cfg.get("turing_product_version") or "5.12.3"))
     log("turing 发现完全失败")
     _alert("WorkBuddy 自动签到",
@@ -385,7 +389,7 @@ def device_token(cfg):
     return None
 
 def checkin_headers(cfg, token):
-    h = dict(cfg.get("auth_headers") or {})
+    h = dict(cfg["auth_headers"])
     if token:
         h["X-Device-Token"] = token
     return h
@@ -542,7 +546,7 @@ def run_once(cfg, identity):
         log("login token expiry: unavailable")
     _warn_token_expiry(deadline, remain)
     log("identity 来源：%s" % wbcredential._LAST_IDENTITY_SOURCE)
-    base = (cfg.get("api_base") or "").rstrip("/")
+    base = cfg["api_base"].rstrip("/")
     headers = checkin_headers(cfg, device_token(cfg))
     if headers.get("X-Device-Token"):
         log("device token ready len=%d" % len(headers["X-Device-Token"]))
@@ -553,7 +557,7 @@ def run_once(cfg, identity):
     # 签到 POST。网络错误 code=0 不参与判定；任一 200 即视为令牌有效。
     auth_rejected = False
     auth_accepted = False
-    for path in cfg.get("checkin_status_paths") or []:
+    for path in cfg["checkin_status_paths"]:
         code, text = post(base + path, token, uid, domain, cfg.get("auth_headers"))
         if code in (401, 403):
             auth_rejected = True
@@ -570,7 +574,7 @@ def run_once(cfg, identity):
     if auth_rejected and not auth_accepted:
         log("token validity -> invalid（服务端状态端点 401/403）")
         return "token_invalid"
-    for path in cfg.get("checkin_paths") or []:
+    for path in cfg["checkin_paths"]:
         code, text = post(base + path, token, uid, domain, headers)
         log("checkin %s -> %s %s" % (path, code, text))
         if code == 200:
@@ -601,9 +605,9 @@ def verify_checkin(cfg, identity):
     避免重复取凭证漂移。
     """
     token, uid, domain = identity
-    base = (cfg.get("api_base") or "").rstrip("/")
+    base = cfg["api_base"].rstrip("/")
     for attempt in (1, 2):
-        for path in cfg.get("checkin_status_paths") or []:
+        for path in cfg["checkin_status_paths"]:
             code, text = post(base + path, token, uid, domain,
                               cfg.get("auth_headers"))
             if code != 200:

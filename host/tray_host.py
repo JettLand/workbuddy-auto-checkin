@@ -13,6 +13,7 @@ import time
 # 与 payload.py 同模式显式插入，确保同目录 logutil 可导入。
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import logutil
+from defaults import DEFAULT_CONFIG
 
 U = ctypes.WinDLL("user32", use_last_error=True)
 S = ctypes.WinDLL("shell32", use_last_error=True)
@@ -259,7 +260,7 @@ def _host_verbose():
     global _HOST_VERBOSE
     if _HOST_VERBOSE is None:
         try:
-            _HOST_VERBOSE = bool(_read_cfg().get("host_verbose"))
+            _HOST_VERBOSE = bool(_read_cfg()["host_verbose"])
         except (OSError, ValueError):
             _HOST_VERBOSE = False
     return _HOST_VERBOSE
@@ -975,8 +976,11 @@ def _runtime_path():
 
 
 def _read_cfg():
-    """读静态种子 + 运行时覆盖层（runtime 优先）；坏文件降级不抛异常。"""
-    merged = {}
+    """默认源 → 静态种子 → 运行时覆盖层（后者优先）；坏文件降级不抛异常。
+
+    以 DEFAULT_CONFIG 起步，config.json 误删/损坏时仍返回完整默认配置。
+    """
+    merged = dict(DEFAULT_CONFIG)
     for path in (_config_path(), _runtime_path()):
         try:
             with open(path, "r", encoding="utf-8-sig") as f:
@@ -1010,8 +1014,8 @@ def _settings_load():
     """
     try:
         cfg = _read_cfg()
-        ct = cfg.get("checkin_time") or "00:05"
-        verbose = bool(cfg.get("host_verbose"))
+        ct = cfg["checkin_time"]
+        verbose = bool(cfg["host_verbose"])
         bg = bool(cfg.get("autostart_background"))
     except (OSError, ValueError) as e:
         _host_log("设置载入失败：%s" % e)
