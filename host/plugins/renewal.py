@@ -106,6 +106,10 @@ def _renewal_guard(cfg, force=False):
     try:
         remain = _expiry_days(cfg)
         if not force and (remain is None or remain >= 27):
+            if remain is None:
+                log("renew 跳过：无令牌有效期")
+            else:
+                log("renew 跳过：剩余 %.2f 天 ≥ 27 天阈值" % remain)
             return "skipped"
 
         refresh_jwt, key_id = wbcredential.read_refresh_token()
