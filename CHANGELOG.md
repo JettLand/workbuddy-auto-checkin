@@ -4,6 +4,17 @@
 
 ---
 
+## v3.24.0（2026-12-14）
+
+**插件自动发现与偏序拓扑编排（去 registry.json）+ 重复到期日志收口**
+
+- **诉求**：去掉装配清单 `registry.json`，让新增／摘除插件只改单个文件、执行顺序可校验、非法配置 fail-fast；同时收掉每轮重复输出的两条近乎相同的到期日志。
+- **编排**：三插件各在模块顶部声明 `META`（name/role/ticks/switches/depends_on/order）；`payload._load_plugins()` 改为扫 `plugins/*.py` → `runpy` 读 `META` → 契约校验（非法跳过、重名 fail-fast）→ `depends_on` Kahn 偏序拓扑（`order` 同层 tie-breaker、环/自依赖/未知依赖 fail-fast）；配置异常走独立 `_PLUGIN_CONFIG_ALERTED` 一次性弹窗。`PLUGINS` 四元组结构与 C″ 业务强时序原样保留。
+- **日志**：删 `payload._warn_token_expiry` 与 `_EXPIRY_LOG_WARNED`、`checkin.run_once()` 的调用与 docstring 符号；每轮仅保留一条 `login token expiry`，失败即弹仍由 `_renew_failed_alert` 负责。注入集 14→13（退役 `_warn_token_expiry`）。
+- **删除**：`host/plugins/registry.json`。
+- **验证**：py_compile 全绿；stub 17/17 PASS（发现/拓扑序/环·自依赖·未知依赖 fail-fast/契约跳过/重名/日志单例/C″ 等价）；隔离环境源码态冒烟 `daemon started`→`guard skipped`→`next run at` 正常、无 NameError/插件异常（冻结 exe 因生产单实例锁无法独立启动，加载链由源码态等价覆盖）；分享版 PATCH_RULES 失配为既有 deferred，未动。
+- **边界**：boot 零改动、主 exe 不重打包；`_renewal_guard`/`_do_exchange`/`wbcredential` 与 A 类业务判据零改动；推送阁主手动。
+
 ## v3.23.1（2026-12-14）
 
 **续期链路三处缺陷修复 + 离线写回端到端实证**

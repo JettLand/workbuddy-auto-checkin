@@ -8,6 +8,12 @@ write_renewed_session / token_expiry / route_a）。
 
 状态语义：success / skipped / failed，供编排层 C″ 与失败即弹（B2）消费。
 """
+META = {
+    "name": "renewal", "role": "guard",
+    "ticks": ["_renewal_guard"], "switches": ["renewal_enabled"],
+    "depends_on": [], "order": 10,
+    "desc": "令牌续期前置守卫：剩余不足或 401 时换发并写回",
+}
 import json
 import time
 import urllib.request

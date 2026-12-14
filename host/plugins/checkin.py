@@ -3,9 +3,15 @@
 
 由 payload._load_plugins() 经 runpy.run_path(init_globals=...) 加载一次。
 底座符号（log/_alert/get/post/post_stream/_resp_data/_save_config/
-_parse_hhmm/SCHEDULE/_tray_notify/_tray_balloon/_warn_token_expiry/RETRY_MAX）
+_parse_hhmm/SCHEDULE/_tray_notify/_tray_balloon/RETRY_MAX）
 由 payload 注入；底层模块 wbcredential 直接 import。
 """
+META = {
+    "name": "checkin", "role": "primary",
+    "ticks": ["_checkin_tick"], "switches": ["checkin_enabled"],
+    "depends_on": ["renewal"], "order": 20,
+    "desc": "登录令牌签到主节点：状态预检 + 签到 + 设备令牌",
+}
 import datetime
 import json
 import os
@@ -349,7 +355,6 @@ def run_once(cfg, identity):
             % (deadline, remain))
     else:
         log("login token expiry: unavailable")
-    _warn_token_expiry(deadline, remain)
     log("identity 来源：%s" % wbcredential._LAST_IDENTITY_SOURCE)
     base = cfg["api_base"].rstrip("/")
     headers = checkin_headers(cfg, device_token(cfg))

@@ -23,8 +23,8 @@ RUNTIME_FILE = os.environ.get("WB_CHECKIN_RUNTIME") or os.path.join(
 SCHEDULE = [(0, 5)]  # checkin_time 解析失败时的兜底默认签到时点
 RETRY_MAX = 6  # 网络类失败当日重试上限；间隔 10min*次数（累计约 3.5h）
 SLEEP_SLICE_S = 60  # 主循环分段唤醒周期：时间配置改动 ≤60s 生效
-_EXPIRY_LOG_WARNED = False  # 登录令牌到期日志的进程内去重标记（仅记一次）
 _RENEW_FAILED_ALERTED = False  # 续签失败弹窗的进程内去重标记（B2，同轮只弹一条）
+_PLUGIN_CONFIG_ALERTED = False  # 插件配置异常弹窗的进程内去重标记（独立于续签失败态）
 PLUGINS = []  # [(fn, switch, role, module)]，_load_plugins 产出；编排 C″ 消费
 
 
@@ -218,22 +218,6 @@ def _token_expiry_info(cfg):
     return deadline, remain
 
 
-def _warn_token_expiry(deadline, remain):
-    """续签结果驱动告警（B2，v3.23.0）：失败即弹、不看剩余天数。
-
-    业务语义已从"临期提醒"变为"续签异常告警"。成功/跳过全程无提醒；
-    failed（常规或 force）由编排层调 _renew_failed_alert 立即弹窗，
-    进程内按失败态去重一次，杜绝同轮双弹。旧 ≤7/≤1 天数分档整体作废。
-    本函数保留签名供 run_once 注入调用，仅记到期日志、不再分档预警。
-    """
-    global _EXPIRY_LOG_WARNED
-    if deadline:
-        if not _EXPIRY_LOG_WARNED:
-            _EXPIRY_LOG_WARNED = True
-            log("token expiry: expires %s，剩余 %.2f 天（由续签守卫负责换发）"
-                % (deadline, remain))
-
-
 def _parse_hhmm(value):
     """解析 HH:MM（00:00–23:59）；非法返回 None。"""
     if not isinstance(value, str):
@@ -297,7 +281,7 @@ def _run(trigger):
         cfg = _read_cfg()
         _RENEW_FAILED_ALERTED = False  # 每轮重置去重，允许跨轮/跨天再次提醒
 
-        # 按 role 取插件函数（注册表驱动，单一声明源在 registry.json）
+        # 按 role 取插件函数（META 自声明 + 目录发现 + 偏序拓扑，PLUGINS 已按序产出）
         guard_fns = [fn for fn, sw, role, mod in PLUGINS if role == "guard"]
         primary_fns = [fn for fn, sw, role, mod in PLUGINS if role == "primary"]
         normal_ticks = [(fn, sw) for fn, sw, role, mod in PLUGINS
@@ -376,12 +360,109 @@ def _run(trigger):
         log("%s trigger ERROR %s: %s" % (trigger, type(e).__name__, e))
 
 
+def _plugin_injected():
+    """插件底座符号（注入集 13：11 现行 + RETRY_MAX + _token_expiry_info）。"""
+    return {
+        "log": log, "_alert": _alert, "get": get, "post": post,
+        "post_stream": post_stream,
+        "_resp_data": _resp_data, "_save_config": _save_config,
+        "_parse_hhmm": _parse_hhmm, "SCHEDULE": SCHEDULE,
+        "RETRY_MAX": RETRY_MAX,
+        "_token_expiry_info": _token_expiry_info,  # renewal 用；runpy 多模块独立加载须各自注入
+        "_tray_notify": globals().get("_tray_notify"),
+        "_tray_balloon": globals().get("_tray_balloon"),
+    }
+
+
+def _discover_plugins(plugins_dir, injected):
+    """扫 plugins/*.py → runpy 读 META → 校验契约；返回有序节点列表。
+
+    契约非法 / 导入失败 → 记 error 跳过该节点（防自锁）；重名 → ValueError(fail-fast)。
+    节点结构：{"name","role","ticks":[(fn,sw)...],"module","order","depends_on"}
+    """
+    nodes, seen = [], set()
+    for fn in sorted(os.listdir(plugins_dir)):
+        if not fn.endswith(".py"):
+            continue
+        path = os.path.join(plugins_dir, fn)
+        try:
+            ns = runpy.run_path(path, init_globals=dict(injected))
+        except Exception as e:
+            log("plugin load ERROR %s: %s: %s" % (fn, type(e).__name__, e))
+            continue
+        meta = ns.get("META")
+        if not isinstance(meta, dict):
+            log("plugin meta invalid: %s: 缺少 META(dict)" % fn)
+            continue
+        name = meta.get("name")
+        role = meta.get("role")
+        ticks, switches = meta.get("ticks"), meta.get("switches", [])
+        if not name or role not in ("guard", "primary", "normal") \
+                or not isinstance(ticks, list) or not ticks \
+                or not isinstance(switches, list) or len(switches) != len(ticks) \
+                or any(not callable(ns.get(t)) for t in ticks):
+            log("plugin meta invalid: %s: 契约不合规" % fn)
+            continue
+        if name in seen:
+            raise ValueError("plugin config: 节点重名 %s" % name)
+        seen.add(name)
+        pairs = [(ns[t], switches[i]) for i, t in enumerate(ticks)]
+        # verify_checkin / _retry_network 随插件导出，编排层消费（非 tick、不入 PLUGINS）
+        if callable(ns.get("verify_checkin")):
+            globals()["_VERIFY_FN"] = ns["verify_checkin"]
+        if callable(ns.get("_retry_network")):
+            globals()["_RETRY_FN"] = ns["_retry_network"]
+        nodes.append({
+            "name": name, "role": role, "ticks": pairs, "module": fn,
+            "order": meta.get("order", 999),
+            "depends_on": meta.get("depends_on") or [],
+        })
+    return nodes
+
+
+def _topo_order(nodes):
+    """depends_on 偏序拓扑（跨 role 边照常连）；order 同层 tie-breaker；环/自依赖/未知依赖 fail-fast。"""
+    by_name = {n["name"]: n for n in nodes}
+    indeg = {n["name"]: 0 for n in nodes}
+    succ = {n["name"]: [] for n in nodes}
+    for n in nodes:
+        nm = n["name"]
+        for dep in n["depends_on"]:
+            if dep == nm:
+                raise ValueError("plugin config: 自依赖 %s -> %s" % (nm, dep))
+            if dep not in by_name:
+                raise ValueError("plugin config: 未知依赖 %s -> %s" % (nm, dep))
+            indeg[nm] += 1
+            succ[dep].append(nm)
+    ready = [n for n in nodes if indeg[n["name"]] == 0]
+    out = []
+    while ready:
+        ready.sort(key=lambda n: (n["order"], n["name"]))
+        cur = ready.pop(0)
+        out.append(cur)
+        for nxt in succ[cur["name"]]:
+            indeg[nxt] -= 1
+            if indeg[nxt] == 0:
+                ready.append(by_name[nxt])
+    if len(out) != len(nodes):
+        raise ValueError("plugin config: 依赖环检测失败")
+    return out
+
+
+def _plugin_config_alert(err):
+    """插件配置异常一次性弹窗（独立于续签失败态）。"""
+    global _PLUGIN_CONFIG_ALERTED
+    log("plugin config ERROR: %s" % err)
+    if not _PLUGIN_CONFIG_ALERTED:
+        _PLUGIN_CONFIG_ALERTED = True
+        _alert("WorkBuddy 自动签到", "插件配置异常，需人工介入。", "plugin config")
+
+
 def _load_plugins():
-    """注册表驱动加载插件：读 registry.json → runpy 注入底座全集 → 产出 PLUGINS。
+    """目录自动发现 + META 自声明 + 偏序拓扑 → 产出 PLUGINS。
 
     保留 runpy 两坑纪律：①插件改状态须 fn.__globals__（本加载器只读函数引用，
     状态留在各自插件模块 globals）；②plugins/ 入 sys.path（冻结态须显式）。
-    注入集 13 符号：11 现行 + _warn_token_expiry + RETRY_MAX（AST 取证）。
     """
     plugins_dir = os.path.join(BASE, "plugins")
     if not os.path.isdir(plugins_dir):
@@ -389,52 +470,16 @@ def _load_plugins():
         return []
     if plugins_dir not in sys.path:
         sys.path.insert(0, plugins_dir)
-    injected = {
-        "log": log, "_alert": _alert, "get": get, "post": post,
-        "post_stream": post_stream,
-        "_resp_data": _resp_data, "_save_config": _save_config,
-        "_parse_hhmm": _parse_hhmm, "SCHEDULE": SCHEDULE,
-        "RETRY_MAX": RETRY_MAX, "_warn_token_expiry": _warn_token_expiry,
-        "_token_expiry_info": _token_expiry_info,  # renewal 用；runpy 多模块独立加载须各自注入
-        "_tray_notify": globals().get("_tray_notify"),
-        "_tray_balloon": globals().get("_tray_balloon"),
-    }
-    reg_path = os.path.join(plugins_dir, "registry.json")
     try:
-        with open(reg_path, "r", encoding="utf-8-sig") as f:
-            reg = json.load(f)
-    except (OSError, ValueError) as e:
-        log("registry.json load ERROR: %s" % e)
+        nodes = _discover_plugins(plugins_dir, _plugin_injected())
+        ordered = _topo_order(nodes)
+    except ValueError as e:
+        _plugin_config_alert(e)
         return []
     out = []
-    for spec in reg.get("plugins", []):
-        module = spec.get("module")
-        if not module or not os.path.isfile(os.path.join(plugins_dir, module)):
-            log("plugin module missing: %s" % module)
-            continue
-        try:
-            ns = runpy.run_path(os.path.join(plugins_dir, module),
-                                init_globals=dict(injected))
-        except Exception as e:
-            log("plugin load ERROR %s: %s: %s" % (module, type(e).__name__, e))
-            continue
-        role = spec.get("role", "normal")
-        switches = spec.get("switches", [])
-        ticks = spec.get("ticks", [])
-        # 开关映射：switches 与 ticks 数量一致时按索引一一对应，否则统一用首个
-        # （growth: _activation_tick→activation_enabled, _settle_tick→settle_enabled）
-        # verify_checkin 随 checkin 插件导出，编排层消费（非 tick、不入 PLUGINS）
-        if callable(ns.get("verify_checkin")):
-            globals()["_VERIFY_FN"] = ns["verify_checkin"]
-        if callable(ns.get("_retry_network")):
-            globals()["_RETRY_FN"] = ns["_retry_network"]
-        for idx, tick_name in enumerate(ticks):
-            fn = ns.get(tick_name)
-            if callable(fn):
-                sw = switches[idx] if (switches and len(switches) == len(ticks))                     else (switches[0] if switches else None)
-                out.append((fn, sw, role, module))
-            else:
-                log("plugin tick missing: %s::%s" % (module, tick_name))
+    for node in ordered:
+        for fn, sw in node["ticks"]:
+            out.append((fn, sw, node["role"], node["module"]))
     return out
 
 
