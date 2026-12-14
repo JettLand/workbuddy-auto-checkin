@@ -175,7 +175,14 @@ def _redeem_attempt(identity, cfg):
     if any_success:
         return "success", _granted
     if any_pending:
-        log("redeem pending（连登天数不足）")
+        # 距下一档还差的天数：服务端 redemption_status.remaining_days 现成字段，
+        # 只读不推算（判据仍只看 tier_*_status）。字段缺失/为 0 却 pending
+        # 属矛盾态，降级原文案，避免输出「还差 0 天」误导。
+        rem = rs.get("remaining_days")
+        if isinstance(rem, int) and rem > 0:
+            log("redeem pending（连登天数不足，距下一档还差 %s 天）" % rem)
+        else:
+            log("redeem pending（连登天数不足）")
         return "pending", _granted
     return "success", _granted  # 全部 claimed（历史已领）
 
