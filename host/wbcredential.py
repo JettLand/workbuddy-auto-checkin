@@ -380,3 +380,77 @@ def get_identity():
         except Exception:
             uid, domain = "", "www.workbuddy.cn"
         return token, uid, domain
+
+
+def read_refresh_token():
+    """解 auth.refreshToken 信封 → (refresh_jwt, key_id)。
+
+    复用主路密钥链（_find_key），令牌明文仅内存返回、不落盘不写日志。
+    失败原样抛异常，由 renewal.guard 捕获转 failed 状态。
+    """
+    with open(AUTH_FILE, "r", encoding="utf-8-sig") as f:
+        obj = json.load(f)
+    field = (obj.get("auth") or {}).get("refreshToken")
+    if not isinstance(field, dict):
+        raise RuntimeError("无 refreshToken 信封")
+    key_id = _envelope(field)["keyId"]
+    key = _find_key(key_id)
+    if key is None:
+        raise RuntimeError("未能取得 at-rest 密钥（%s）" % _LAST_PROC_DIAG)
+    return _decrypt(field, key), key_id
+
+
+def write_renewed_session(new_access, new_refresh, expires_at,
+                          refresh_expires_at, key_id=None):
+    """令牌换发后原子写回状态文件：仅改两个令牌信封 + 时间戳字段。
+
+    AAD 与客户端编解码器逐字节一致（_aad），信封结构与实测同构：
+    base64(json{suite,keyId,nonce,authTag,ciphertext})、无 scheme 键、
+    AES-256-GCM、nonce 12B、tag 16B。保留 account/accounts/allAccounts/
+    sessionState/tokenType/domain/expiresIn/refreshExpiresIn 等其余字段。
+    令牌明文不落盘（只写密文）；写后调用方须只读复核。
+
+    参数：
+      new_access/new_refresh：换发返回的明文 JWT 字符串。
+      expires_at/refresh_expires_at：毫秒时间戳（由 expiresIn 秒数推算）。
+      key_id：可选；缺省取现 accessToken 信封 keyId（续期不改变密钥）。
+    """
+    with open(AUTH_FILE, "r", encoding="utf-8-sig") as f:
+        obj = json.load(f)
+    auth = obj.get("auth") or {}
+    if not key_id:
+        key_id = _envelope(auth["accessToken"])["keyId"]
+    key = _find_key(key_id)
+    if key is None:
+        raise RuntimeError("未能取得 at-rest 密钥（%s）" % _LAST_PROC_DIAG)
+
+    def enc(plain):
+        nonce = os.urandom(12)
+        aad = _aad(key_id)
+        sealed = AESGCM(key).encrypt(nonce, plain.encode("utf-8"), aad)
+        # AESGCM 返回 ciphertext||tag(16B)
+        ciphertext, tag = sealed[:-16], sealed[-16:]
+        env = {
+            "suite": 1,
+            "keyId": key_id,
+            "nonce": base64.b64encode(nonce).decode("ascii"),
+            "authTag": base64.b64encode(tag).decode("ascii"),
+            "ciphertext": base64.b64encode(ciphertext).decode("ascii"),
+        }
+        return {"$wbEncrypted": 1,
+                "envelope": base64.b64encode(
+                    json.dumps(env, separators=(",", ":")).encode("utf-8")
+                ).decode("ascii")}
+
+    auth["accessToken"] = enc(new_access)
+    auth["refreshToken"] = enc(new_refresh)
+    auth["expiresAt"] = int(expires_at)
+    auth["refreshExpiresAt"] = int(refresh_expires_at)
+    auth["lastRefreshTime"] = int(time.time() * 1000)
+    obj["auth"] = auth
+
+    tmp = AUTH_FILE + ".wb.tmp"
+    with open(tmp, "w", encoding="utf-8-sig") as f:
+        json.dump(obj, f, ensure_ascii=False, separators=(",", ":"))
+    os.replace(tmp, AUTH_FILE)
+    return True

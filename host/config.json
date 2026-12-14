@@ -2,7 +2,6 @@
   "entry_script": "tray_host.py",
   "required_files": [
     "payload.py",
-    "growth.py",
     "wbcredential.py",
     "logutil.py"
   ],
@@ -21,7 +20,10 @@
     "Content-Type": "application/json"
   },
   "checkin_time": "00:05",
+  "renewal_enabled": true,
+  "checkin_enabled": true,
   "activation_enabled": true,
+  "settle_enabled": true,
   "host_verbose": false,
   "activity_paths": [
     "/activity/growth/heatmap"

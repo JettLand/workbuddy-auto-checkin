@@ -2,7 +2,7 @@
 
 > WorkBuddy 每日积分签到（仅 Windows）：自 v3.0.0 起由独立后台常驻程序执行，不依赖客户端运行、内置签到或自动化任务。
 
-- 版本：**v3.22.0**
+- 版本：**v3.23.0**
 - 许可：**MIT**
 - 平台：Windows 10 / 11
 
@@ -12,8 +12,8 @@
 
 | 项   | 值                                                                                                                                                 |
 | --- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 交付  | `host/` 单目录 7 文件：exe + 5 份外置 `.py`（`tray_host` / `payload` / `growth` / `logutil` / `wbcredential`）+ `config.json`，可整体搬迁（含空格与非 ASCII 目录）          |
-| 入口链 | `wb-checkin-host.exe`（只冻结 `boot.py`）→ `config.entry_script`（默认 `tray_host.py`）→ `runpy` 加载 `payload.py` → `runpy init_globals` 注入底座加载 `growth.py` |
+| 交付  | `host/` 单目录：exe + 外置 `.py`（`tray_host` / `payload` / `logutil` / `wbcredential`）+ `config.json` + `plugins/` 插件目录（签到/续期/活跃度）；可整体搬迁（含空格与非 ASCII 目录）          |
+| 入口链 | `wb-checkin-host.exe`（只冻结 `boot.py`）→ `config.entry_script`（默认 `tray_host.py`）→ `runpy` 加载 `payload.py` → `_load_plugins()` 按 `plugins/registry.json` 注入底座加载三插件；C″ 编排＝续签 guard 前置 → 签到 primary → 401 force 重跑 → 活跃度 tick |
 | 时点  | 签到 `checkin_time`=00:05（设置页「确认保存」可改，≤60 秒生效）；激活→补登↔兑换收敛循环＝每次启动与到点各跑一轮（同一流程）
 | 真相源 | 配置＝`host/config.json` 静态种子＋`host/state/runtime.json` 运行时覆盖（后者优先，不入库）；凭证＝本机 DPAPI 缓存＋客户端内存；签到状态＝`checkin-activity-status`；端点＝客户端 `app.asar` |
 | 权限  | AI 可 commit；**推送由阁主手动**                                                                                                                           |
@@ -40,13 +40,14 @@
 | ------------------------------------------------- | --------------------------------- | -------------------------- |
 | `entry_script` / `required_files`                 | 引导器入口与缺失检查清单                      | `config.json` / `boot.py`  |
 | `SCHEDULE` / `next_run_at(cfg)`                   | 签到时点常量／下次绝对目标时刻（60s 分段唤醒）          | `payload.py`               |
-| `TICK_MODULES`                                    | 业务 tick 编排列表（`_activation_tick`→`_settle_tick`）          | `payload.py`               |
+| `PLUGINS` / `registry.json`                       | 插件编排列表（`role`=guard/primary/normal，单一声明源）         | `payload.py` / `plugins/`  |
+| `_renewal_guard` / `_renewal_endpoint`            | 令牌续期守卫（剩余<27 天或 401 force）／端点派生              | `plugins/renewal.py`       |
 | `checkin_time`                                    | 签到时点配置（设置页写盘）                     | `state/runtime.json`       |
 | `_alert`                                          | 统一告警通道（托盘气泡＋置顶模态窗）                | `payload.py`               |
 | `checkin-activity-status`                         | 真实状态端点（幂等判断与缺卡复核）                 | `payload.py`               |
 | `get_identity`                                    | 凭证入口（DPAPI 自解＋内存 JWT 降级）          | `wbcredential.py`          |
-| `_settle_tick` / `SETTLE_MAX_ROUNDS`              | 补登↔兑换收敛循环入口／轮次上限（8）             | `growth.py`                |
-| `_ACTIVATION_DONE_DATE` / `_activation_tick`     | 拟真激活当日完成标记／三段式激活机会点            | `growth.py`                |
+| `_settle_tick` / `SETTLE_MAX_ROUNDS`              | 补登↔兑换收敛循环入口／轮次上限（8）             | `plugins/growth.py`        |
+| `_ACTIVATION_DONE_DATE` / `_activation_tick`     | 拟真激活当日完成标记／三段式激活机会点            | `plugins/growth.py`        |
 | `_LAST_TRIM_DATE` / `trim_logs`                   | 跨天裁剪触发标记／30 自然日裁剪                 | `logutil.py`               |
 
 ---
@@ -95,14 +96,15 @@ v2.4.1 及之前读取本机明文登录态 `workbuddy-desktop.info` 取令牌�
   │         └─ AES-256-GCM 自解 $wbEncrypted → token/uid/domain
   │     降级（仅协议漂移）扫内存提明文 JWT（exp 最大且未过期，不落盘）
   │
-  ├─ payload.py  签到积分＋底座＋调度
-  │     设备令牌；启动/定时：状态预检 → 幂等短路 → 签到 POST（附设备令牌）
-  │     底座（log/get/post/_alert/配置写回）经 runpy init_globals 注入 growth
+  ├─ payload.py  底座＋配置＋调度＋插件加载＋C″ 编排
+  │     底座（log/get/post/_alert/配置写回）经 runpy init_globals 注入全部插件
+  │     C″：renewal guard 前置 → checkin primary → 401 force 重跑 → growth tick
   │
-  ├─ growth.py  拟真激活＋补登↔兑换收敛循环
-  │     激活 启动/到点：score<=0 → 建会话→chat流→/v2/report（hy4flash，score>0 跳过）
-  │     settle 循环：先补登（腾卡+涨天数）→ 再兑换（领卡）→ 迭代到不动点
-  │     终止：补0且兑0 / 令牌网络错 / 8 轮上限
+  ├─ plugins/  业务插件目录（单一声明源 registry.json，role 决定编排顺序）
+  │     ├─ registry.json  三插件声明：renewal(guard) / checkin(primary) / growth(normal)
+  │     ├─ renewal.py  令牌续期：剩余<27 天或 401 force → 换发 → 写回信封 → 失败即弹
+  │     ├─ checkin.py  签到链＋设备令牌＋图灵盾发现（自 payload 逐字节迁入）
+  │     └─ growth.py  拟真激活＋补登↔兑换收敛循环（8 轮上限）
   │
   └─ logutil.py  日志单一底座（路径/时间戳/追加/30 自然日裁剪，两写入端共用）
         → logs/daemon.log（GUI 实时展示），以 startup / schedule 标签区分
@@ -116,11 +118,11 @@ v2.4.1 及之前读取本机明文登录态 `workbuddy-desktop.info` 取令牌�
 ## 快速开始
 
 1. 确认本机 WorkBuddy 曾正确登录过一次（建立登录态与密钥缓存）。
-2. 确认 `host/` 下 exe 与 `tray_host.py`、`payload.py`、`growth.py`、`logutil.py`、`wbcredential.py`、`config.json` 七个文件齐全，运行 `host/wb-checkin-host.exe`。日志区出现 `daemon started` → `device token ready len=...` → `startup trigger -> already`（当日已签短路）或 `checkin ... -> 200`（成功链）→ `next run at 次日 00:05:00` 即正常。每次启动先查服务端状态，未签才发签到请求，已签幂等跳过。随后跑激活→补登↔兑换收敛循环。
+2. 确认 `host/` 下 exe 与 `tray_host.py`、`payload.py`、`logutil.py`、`wbcredential.py`、`config.json` 及 `plugins/` 目录（含 `registry.json` 与三插件）齐全，运行 `host/wb-checkin-host.exe`。日志区出现 `daemon started` → `device token ready len=...` → `startup trigger -> already`（当日已签短路）或 `checkin ... -> 200`（成功链）→ `next run at 次日 00:05:00` 即正常。每次启动先查服务端状态，未签才发签到请求，已签幂等跳过。随后跑激活→补登↔兑换收敛循环。
 3. X 或右键「缩小到托盘」仅隐藏窗口，托盘「还原窗口」唤回；右键菜单＝「开机自启动」（首项）+「还原窗口」/「缩小到托盘」/「退出程序」。Win11 常把新图标收进「隐藏的图标」面板，点任务栏 `^` 展开找带 `WorkBuddy 自动签到` 提示的图标。
 4. 「设置」页可配置签到时间、GUI 流水日志开关、开机自启动、开机后台运行（后两项点「确认保存」生效）：「开机自启动」与托盘菜单同源（读写注册表 Run 项），两处任一改动即时同步；「开机后台运行」仅在开机自启动开启时可勾选，未开启时该框灰显锁定、不可设置；开启后开机自启动时主窗口隐藏、仅托盘后台运行（托盘「还原窗口」可唤回），手动双击启动不受影响仍显示窗口。
 
-**七文件交付契约**：exe 必须与 `tray_host.py`、`payload.py`、`growth.py`、`logutil.py`、`wbcredential.py`、`config.json` **同目录**，缺一即退出码 2 并弹中文清单诊断窗（无控制台下 print 不可见，诊断经系统弹窗呈现）。程序按 `sys.executable`（冻结态）/ `__file__` 动态推导目录，源码无绝对目录；无需调试端口、桌面快捷方式或自动化任务。
+**交付契约**：exe 必须与 `tray_host.py`、`payload.py`、`logutil.py`、`wbcredential.py`、`config.json` **同目录**，且同目录须有 `plugins/`（`registry.json` 与三插件）；缺一即退出码 2 或插件加载告警（无控制台下 print 不可见，诊断经系统弹窗呈现）。程序按 `sys.executable`（冻结态）/ `__file__` 动态推导目录，源码无绝对目录；无需调试端口、桌面快捷方式或自动化任务。
 
 ### 从源码运行 / 重新打包
 
@@ -148,6 +150,7 @@ exe 为构筑产物（`host/*.exe` 已被 `.gitignore` 排除）。漏配 `--hid
 | ---------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
 | `entry_script`                                                         | 引导器加载的入口脚本名（同目录纯文件名）；缺省 `tray_host.py`。改名只改此项＋实际文件，无需重打包                                        |
 | `required_files`                                                       | 入口之外的必需外置文件清单；缺省 `["payload.py", "wbcredential.py"]`。入口名自动纳入检查；含路径分隔符或 `..` 一律 fail-closed 退出 2 |
+| `renewal_enabled` / `checkin_enabled` / `settle_enabled`               | 插件开关（续期/签到/兑换收敛），缺省 true；`activation_enabled` 同        | `config.json` / `state/runtime.json`      |
 | `api_base`                                                             | 接口根地址                                                                                           |
 | `checkin_paths` / `checkin_status_paths`                               | 签到 POST / 状态预检与复核 POST 路径候选                                                                     |
 | `auth_headers`                                                         | 附加请求头                                                                                           |
@@ -231,7 +234,11 @@ workbuddy-auto-checkin/
     ├── tray_host.py           # GUI 主窗口壳 + 托盘 + 告警/成功通知（外置）
     ├── wbcredential.py        # 凭证双通道 + 密钥缓存（外置）
     ├── payload.py             # 签到业务 + 设备令牌 + 缺卡复核 + 调度编排（外置）
-    ├── growth.py              # 拟真激活 + 补登↔兑换收敛循环（外置，payload 注入底座加载）
+    ├── plugins/               # 业务插件（registry.json 单一声明源，payload 注入底座加载）
+    │     ├── registry.json    # 三插件声明：renewal(guard)/checkin(primary)/growth(normal)
+    │     ├── renewal.py       # 令牌续期：换发+写回信封+失败即弹
+    │     ├── checkin.py       # 签到链+设备令牌+图灵盾发现
+    │     └── growth.py        # 拟真激活+补登↔兑换收敛循环
     ├── logutil.py             # 日志单一底座 + 30 自然日裁剪（外置，两写入端共用）
     ├── build.py               # 一键重打包脚本（图标随包，exe 产出本目录）
     └── wb-checkin-host.exe    # gitignored 构筑产物，与外置脚本同目录即交付

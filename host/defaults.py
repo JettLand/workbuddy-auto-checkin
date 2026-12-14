@@ -10,7 +10,6 @@ DEFAULT_CONFIG = {
     "entry_script": "tray_host.py",
     "required_files": [
         "payload.py",
-        "growth.py",
         "wbcredential.py",
         "logutil.py",
     ],
@@ -29,7 +28,10 @@ DEFAULT_CONFIG = {
         "Content-Type": "application/json",
     },
     "checkin_time": "00:05",
+    "renewal_enabled": True,
+    "checkin_enabled": True,
     "activation_enabled": True,
+    "settle_enabled": True,
     "host_verbose": False,
     "activity_paths": [
         "/activity/growth/heatmap",

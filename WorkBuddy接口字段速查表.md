@@ -85,3 +85,86 @@
 | 排序   | `reverse=True`＝**最近优先**                                                                  | ✅ 多来源一致        |
 
 **与连登段交叉引用**：补登卡来自连登三档奖励定义的 `cards` 字段（见第一节连登行）；补登改变连续对话天数，故程序把补登 tick 插在兑换 tick **之前**，同轮兑换即读到最新解锁状态。补登**不涉及**签到积分体系的 `streak_days` / `checkin-activity-status` 缺卡字段（三套体系注意区分）。取值判据见第三节。
+
+## 六、登录态与账号探活接口（2026-12-14 只读探测建档）
+
+**取证方式**：以当前登录令牌只读 GET 账号端点，导出响应字段名（不打印令牌原文）；登录态字段取自本地状态文件明文键与信封元数据。令牌未落盘、未调用写接口。
+
+### 6.1 账号探活 `GET /console/accounts`
+
+| 项 | 内容 | 实测 |
+| --- | --- | --- |
+| 端点 | `{origin}/console/accounts`；`origin` 取 `https://www.workbuddy.cn` 或 `https://copilot.tencent.com`，两者响应一致 | 均 HTTP 200 |
+| 错误拼法 | 拼在含 `/v2` 的接口基址后（`.../v2/console/accounts`） | HTTP 404 `Route Not Found` |
+| 鉴权头 | `Authorization: Bearer <令牌>`、`X-User-Id`、`X-Domain`（域名取 `auth.domain`，缺省 `www.workbuddy.cn`） | 200 响应 |
+| 响应骨架 | `code==0` / `msg=="OK"` / `requestId` / `data.accounts[]` | 实测 |
+| 账号字段 | `data.accounts[]`：`uid` / `uin` / `nickname` / `avatarUrl` / `type` / `lastLogin` / `isCreator` / `isAdmin` / `pluginEnabled` / `deployStatus` / `sso` / `phoneNumber` / `mpOpenId` / `logOutEnable` | 实测字段清单 |
+| 令牌字段 | 响应无 `accessToken` / `refreshToken` / `expiresAt` 等令牌或到期字段——该端点返回纯账号资料 | 实测字段清单零命中 |
+| 有效性判据 | HTTP 200 且 `code==0`＝当前令牌仍被服务端认可；HTTP 401＝令牌失效 | 接口行为 |
+
+### 6.2 登录态文件字段
+
+状态文件位置：`%LOCALAPPDATA%\CodeBuddyExtension\Data\Public\auth\workbuddy-desktop.info`（JSON，UTF-8 BOM）。顶层键：`account` / `auth` / `accounts` / `allAccounts`。
+
+| 字段全路径 | 语义 | 取值与判据 |
+| --- | --- | --- |
+| `account.uid` | 当前账号标识 | 与 `data.accounts[].uid` 对应，作 `X-User-Id` |
+| `auth.accessToken` | 访问令牌信封 | `{ $wbEncrypted, envelope{keyId,...} }`；解密后为 JWT（实测长度约 1515 字节） |
+| `auth.refreshToken` | 刷新令牌信封 | 同信封结构；解密后为 RS256 JWT（约 1516 字节），用于令牌换发 |
+| `auth.expiresAt` | 访问令牌到期时刻 | 毫秒时间戳、明文；本地记录，非服务端探活结果 |
+| `auth.expiresIn` | 访问令牌有效期 | 秒；实测 2419200（28 天） |
+| `auth.refreshExpiresAt` | 刷新令牌到期时刻 | 毫秒时间戳 |
+| `auth.refreshExpiresIn` | 刷新令牌有效期 | 秒；实测 2591999（约 30 天） |
+| `auth.lastRefreshTime` | 上次刷新时刻 | 毫秒时间戳；实测与状态文件修改时间一致（2026-12-14 19:11:28） |
+| `auth.sessionState` | 会话标识 | UUID 字符串 |
+| `auth.tokenType` | 令牌类型 | `Bearer` |
+| `auth.domain` | 账号域名 | 缺省 `www.workbuddy.cn`，作 `X-Domain` |
+
+### 6.3 401 恢复行为
+
+| 环节 | 行为 |
+| --- | --- |
+| 账号端点自身 401 | 直接返回、不重试（避免递归） |
+| 其余请求 401 | 合并为单次恢复，其余请求排队；恢复后重放原请求 |
+| 恢复动作 | 仅重新拉取账号资料并更新本地账号状态；不返回新令牌、不改写登录态令牌字段 |
+| 恢复失败 | 进入客户端登录界面重新认证（由客户端登录流程完成，非 HTTP 接口） |
+
+**判据要点**：令牌有效性有两条独立来源——本地 `auth.expiresAt` 是登录时写入的到期记录，服务端有效性以 `GET /console/accounts` 的 200/401 为准。账号探活端点只证明令牌是否被认可，不提供令牌换新；有效期延长由客户端登录流程完成。
+
+### 6.4 令牌续期请求（2026-12-14 客户端脚本＋真实换发实证）
+
+| 项 | 内容 |
+| --- | --- |
+| 端点 | `{endpoint}/v2/plugin/auth/token/refresh`；`endpoint` 取客户端认证配置（本环境 `https://copilot.tencent.com`） |
+| 方法／请求体 | POST／空 JSON 对象 `{}` |
+| 请求头 | `X-Refresh-Token`＝状态文件 `auth.refreshToken` 解密出的 JWT；`X-Auth-Refresh-Source=plugin`；`X-Domain`＝`auth.domain` |
+| 鉴权形式 | 刷新令牌经请求头传递；无签名、无客户端密钥、无双向证书证明。链路追踪头非换发必要条件 |
+| 触发 | 业务请求 401、定时刷新、会话无效三种 |
+| 响应 | `code=0` 时 `data.data` 为新登录态，含新 `accessToken`／`refreshToken`（RS256 JWT）、`expiresIn`（2419200 秒）、`refreshExpiresIn`、`tokenType`、`sessionState`、`domain`；不含账号对象，账号资料另行拉取 |
+| 换发后处理 | 校验新令牌异于旧令牌、`uid` 不变、身份权威字段一致；通过则写 `lastRefreshTime`、重算 `expiresAt`、更新账号快照并落盘 |
+| 令牌签发 | 两令牌 `iss=https://www.workbuddy.cn/auth/realms/copilot`、`azp=console`、`token_source=oneid_login`；签发方与换发端点非同一地址 |
+| 易混点 | 刷新令牌放在**请求头**非请求体；`iss` 指向的签发端点不是换发端点；`/oneid/authz/wb/wecom/token/refresh` 与 Keycloak `protocol/openid-connect/token` 均非本链路端点 |
+
+**判据要点**：以真实刷新令牌换发一次实测 HTTP 200、`code=0`，返回全新令牌对。无效令牌请求返回 400 `token format error`（请求达业务逻辑层）；无 `plugin` 段或 GET 同路径均 404。端点可达、无需特殊放行。换发会轮换服务端刷新令牌；仅验证响应、不写回时，旧访问令牌在到期前保持有效。
+
+### 6.5 令牌信封与写回（2026-12-14 客户端编解码器实证）
+
+| 项 | 内容 |
+| --- | --- |
+| 信封结构 | 字段值形如 `{ $wbEncrypted: 1, envelope: "<JSON 字符串>" }`；信封含 `suite`（1）、`keyId`（16 位小写十六进制）、`nonce`（12 字节）、`authTag`（16 字节）、`ciphertext`、`scheme`（标准信封无此键） |
+| 加密算法 | AES-256-GCM；密文与认证标签分存，关联数据含固定前缀、用途标识（`WBEV1`）、方案标识（`sym-v1`）、套件号、密钥标识及字段帧标记 |
+| 密钥来源 | 32 字节静态密钥，客户端运行时驻留进程内存；按信封 `keyId` 匹配，可由进程内存扫描取得 |
+| 解密实证 | 以扫得密钥解 `accessToken`／`refreshToken` 均成功（RS256 JWT）；用客户端关联数据构造与本地实现逐字节一致，双向解密通过 |
+| 写回判据 | 本地构造的加密信封与客户端编解码器格式一致、可被其解密逻辑接受；写回须同时更新 `lastRefreshTime` 与 `expiresAt`，并同步账号快照 |
+
+**判据要点**：验证写回一致性须以客户端编解码器的关联数据构造逐字节比对，仅用本地解密器做自洽回环不足以证明格式一致。写回磁盘的加密环节可复刻；但落盘时机与进程内会话状态的一致性属独立问题。
+
+### 6.6 复刻边界与风险（2026-12-14 实证汇总）
+
+| 节点 | 状态 |
+| --- | --- |
+| 密钥取得、令牌解密、请求构造、端到端换发、写回加密 | 均已实证，客户端运行时具备自行续期的技术条件 |
+| 真实写回 | 本次未执行。落盘新令牌与客户端进程内旧会话存在不一致可能，落盘时机与会话同步是端到端闭环的剩余条件 |
+| 服务端隐藏校验 | 单次换发未触发账号态、来源、频率等额外校验；批量或高频调用的行为未测 |
+
+**判据要点**：账号探活端点（`GET /console/accounts`，200 有效／401 失效）只判令牌有效性，不提供换新。令牌有效性两条独立来源：本地 `expiresAt` 为登录时写入的记录，服务端有效性以探活为准。请求层面为普通 HTTP POST，无需抓包、证书安装或特殊通道放行。

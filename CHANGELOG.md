@@ -4,6 +4,17 @@
 
 ---
 
+## v3.23.0（2026-12-14）
+
+**插件化架构重构 + 登录令牌自动续期**
+
+- **诉求**：业务节点新增/摘除要同步改多处硬编码、无统一启停；登录令牌 28 天有效期，客户端能静默续期而签到程序只能探活预警。
+- **实现**：① `host/plugins/` 插件化——`registry.json` 单一声明源，`renewal.py`（续期，role=guard）、`checkin.py`（签到链＋设备令牌＋图灵盾发现，自 payload 逐字节迁入）、`growth.py`（活跃度迁入）；基建留根目录。② 加载器 `_load_growth()`→`_load_plugins()`，注册表驱动、统一注入 13 符号底座，保留 runpy 两坑纪律。③ C″ 编排：续签守卫前置（剩余<27 天换发）→ 签到 primary → 401 触发 force 续签重跑一次 → 仍失败才早退，一轮换发≤2 次。④ `wbcredential` 新增 `read_refresh_token`/`write_renewed_session`（AAD 与客户端编解码器逐字节一致，nonce12/tag16）。⑤ 预警改结果驱动：续签 failed 即弹"需人工介入"、不看剩余天数、进程内按失败态去重，删除旧 ≤7/≤1 天数分档。⑥ 新增 `renewal_enabled`/`checkin_enabled`/`settle_enabled` 开关（缺省 true），静态种子 12→15 键。
+- **验证**：A 类 14 函数＋growth 逐字节 diff 零差异；C″ stub 6 场景全通过（guard 前置/401 重跑/失败去重/换发≤2/开关跳过）；写回副本回环通过（新令牌可解、非令牌字段不变、信封同构）；阈值 28/27→跳过、26/force→换发；配置三层 15 键双向相等；`py_compile` 全绿；冻结 exe 冒烟通过。
+- **边界**：新增能力走 minor；boot 零改动免主 exe 重打包；分享版 `checkin-secure-build/` deferred 不动；生产状态文件真实写回属独立授权（本次仅副本验证）；令牌明文不落盘；推送由阁主手动。
+
+---
+
 ## v3.22.0（2026-12-14）
 
 **config 误删/损坏兜底 + 默认值收敛至单一静态源**
