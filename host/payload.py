@@ -2,13 +2,10 @@ import datetime
 import json
 import os
 import runpy
-import shutil
-import subprocess
 import sys
 import time
 import urllib.error
 import urllib.request
-import winreg
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, BASE)
@@ -340,8 +337,6 @@ def _run(trigger):
             retry_fn = globals().get("_RETRY_FN")
             if retry_fn:
                 result = retry_fn(cfg)
-            else:
-                log("%s trigger error：retry 函数缺失，留待下一时点" % trigger)
         elif result in ("ok", "already (server confirmed)"):
             verify_fn = globals().get("_VERIFY_FN")
             if verify_fn and verify_fn(cfg, identity):

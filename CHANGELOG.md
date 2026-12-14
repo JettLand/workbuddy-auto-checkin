@@ -4,6 +4,16 @@
 
 ---
 
+## v3.24.1（2026-12-14）
+
+**源码健康体检与废码清理**
+
+- **诉求**：全仓体检并统一清理逻辑上永远无法触发的废码与零引用符号，业务行为零变化。
+- **取证**：AST 扫顶层孤儿符号／未使用 import／未使用局部变量，结合全量日志计数与动态导出取证，严格区分「真废码」与「动态注入／导出误报」及「可达未发生」。
+- **清理**：① `payload._run()` 删 `retry 函数缺失` 恒假 else（前提 `result=="error"` 与 `_RETRY_FN` 缺失互斥——result 来自 checkin 插件，其加载成功必然导出 `_RETRY_FN`，全日志 0 次印证）；② `payload.py` 删迁移后遗留的 `shutil`/`subprocess`/`winreg`（职责已迁 checkin，零引用）；③ `checkin.py` 删零引用的 `urllib.error`/`urllib.request`（网络走注入的 get/post）；④ `tray_host.py` 删零引用常量 `WS_CLIPSIBLINGS`（仅注释提及、明确不加）；⑤ `renewal._expiry_days` 的未用 `deadline` 改 `_`。
+- **保留**：`build.py` 带 `# noqa: F401` 的 `PyInstaller` 可用性探测、`payload._run` 三行同构解包里的 `mod`——均有意为之，非废码。
+- **验证**：py_compile 全绿、清理项 grep 全仓归零、真实加载 PLUGINS 4 项与 `_RETRY_FN`/`_VERIFY_FN` 导出正常、清理后重跑 AST 全维扫描仅余 2 项已确认合法候选。boot 零改动、主 exe 不重打包。
+
 ## v3.24.0（2026-12-14）
 
 **插件自动发现与偏序拓扑编排（去 registry.json）+ 重复到期日志收口**

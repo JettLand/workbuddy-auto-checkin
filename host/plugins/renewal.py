@@ -38,7 +38,7 @@ def _renewal_endpoint(cfg):
 
 def _expiry_days(cfg):
     """剩余天数（float）；无有效期返回 None。"""
-    deadline, remain = _token_expiry_info(cfg)
+    _, remain = _token_expiry_info(cfg)
     return remain
 
 

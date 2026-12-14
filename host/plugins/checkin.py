@@ -18,8 +18,6 @@ import os
 import shutil
 import subprocess
 import time
-import urllib.error
-import urllib.request
 import winreg
 
 import wbcredential
