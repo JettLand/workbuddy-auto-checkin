@@ -24,6 +24,7 @@ _LAST_SAMPLE_AT = None            # 模块级：runpy 加载一次，状态留�
 _SAMPLE_MIN_SECONDS = 6 * 3600    # 两次采样最小间隔
 _REDACT_KEYS = ("token", "refresh", "secret", "password", "uin", "phone", "email")
 _KNOWN_KEYS = {}                  # name -> set(叶子键路径)；首采建基线，后续只报新增
+_BASELINES_LOADED = False         # 进程内只从日志恢复一次基线，之后用内存态
 
 # 白名单：只采存疑字段 + 判读所需的最小交叉锚点；路径按点号展开为扁平键。
 _FIELDS = {
@@ -77,8 +78,34 @@ def _leaf_paths(obj, prefix=""):
     return out
 
 
+def _load_baselines():
+    """从 field_probe.log 恢复各接口基线（取每条 BASELINE 行的最后一条）。
+
+    日志不存在/损坏/键路径非法均静默跳过——等价首采，不阻断采样。
+    BASELINE 行格式：`<stamp> <name> BASELINE: ["k1","k2",...]`
+    """
+    try:
+        path = logutil.log_path(_LOG)
+        with open(path, "r", encoding="utf-8") as f:
+            for line in f:
+                # 行格式：`YYYY-MM-DD HH:MM:SS <name> BASELINE: <json>`
+                # stamp 自身含一个空格，故 split(" ", 3) 得 [日期, 时间, name, "BASELINE: <json>"]
+                parts = line.rstrip("\n").split(" ", 3)
+                if len(parts) != 4 or not parts[3].startswith("BASELINE:"):
+                    continue
+                try:
+                    keys = json.loads(parts[3][len("BASELINE:"):].strip())
+                except (ValueError, TypeError):
+                    continue
+                if isinstance(keys, list) and all(isinstance(k, str) for k in keys):
+                    _KNOWN_KEYS[parts[2]] = set(keys)
+    except (OSError, ValueError):
+        pass
+
+
 def _snap(name, code, text):
     """单接口回参快照：只写白名单字段，全文数组与 UI 素材不落盘。"""
+    global _BASELINES_LOADED
     if code != 200:
         logutil.append(_LOG, "%s -> HTTP %s %s" % (name, code, text[:120]))
         return
@@ -107,16 +134,23 @@ def _snap(name, code, text):
         )}
     else:
         picked = {"unhandled": True}
-    # 新键名告警：首采建基线静默，后续只报新增叶子键路径（只记键名不记值）。
+    # 新键名告警：进程内首次采样从日志恢复基线（重启不丢），首采无基线则建基线静默。
+    # 基线变化时落盘一行（取最后一条恢复），只在增删键时写，不制造每采噪音。
+    if not _BASELINES_LOADED:
+        _load_baselines()
+        _BASELINES_LOADED = True
     paths = _leaf_paths(data)
     known = _KNOWN_KEYS.get(name)
     if known is None:
         _KNOWN_KEYS[name] = paths
+        logutil.append(_LOG, "%s BASELINE: %s" % (name, json.dumps(sorted(paths))))
     else:
         added = sorted(paths - known)
         if added:
             logutil.append(_LOG, "%s NEW KEYS: %s" % (name, ",".join(added)))
-        _KNOWN_KEYS[name] = paths
+        if paths != known:
+            _KNOWN_KEYS[name] = paths
+            logutil.append(_LOG, "%s BASELINE: %s" % (name, json.dumps(sorted(paths))))
     logutil.append(_LOG, "%s %s" % (name, json.dumps(_safe(picked), ensure_ascii=False)))
 
 
