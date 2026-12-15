@@ -120,12 +120,24 @@ class TestModularity(unittest.TestCase):
         self.assertEqual(C.BASE, HOST)
         self.assertEqual(C.CONFIG_FILE, os.path.join(HOST, "config.json"))
         self.assertEqual(C.RUNTIME_FILE, os.path.join(HOST, "state", "runtime.json"))
-        # 配置解析
+        # 配置解析：验证「DEFAULT → config.json → runtime.json」三层覆盖语义，
+        # 不断言具体时点值（用户可改的运行时数据）。
+        import json
+        from defaults import DEFAULT_CONFIG
+        disk = json.load(open(C.CONFIG_FILE, encoding="utf-8-sig"))
+        self.assertEqual(disk, DEFAULT_CONFIG)  # 静态双源一致
+        runtime = {}
+        if os.path.isfile(C.RUNTIME_FILE):
+            runtime = json.load(open(C.RUNTIME_FILE, encoding="utf-8-sig"))
+        expected = dict(DEFAULT_CONFIG)
+        expected.update(disk)
+        expected.update(runtime)  # 运行时覆盖层最终优先
         cfg = C._read_cfg()
-        self.assertEqual(cfg.get("checkin_time"), "00:05")
-        # 时点无 1 秒漂移
-        t = C.next_run_at({"checkin_time": "00:05"})
-        self.assertEqual((t.hour, t.minute, t.second, t.microsecond), (0, 5, 0, 0))
+        self.assertEqual(cfg.get("checkin_time"), expected.get("checkin_time"))
+        self.assertEqual(cfg.get("api_base"), expected.get("api_base"))
+        # 时点无 1 秒漂移（显式传入固定时点，与用户配置无关）
+        t = C.next_run_at({"checkin_time": "01:23"})
+        self.assertEqual((t.hour, t.minute, t.second, t.microsecond), (1, 23, 0, 0))
         # 拓扑：5 tick / 4 插件
         P._init()
         roles = [r for _, _, r, _ in P.PLUGINS]
