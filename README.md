@@ -2,7 +2,7 @@
 
 > WorkBuddy 每日积分签到（仅 Windows）：自 v3.0.0 起由独立后台常驻程序执行，不依赖客户端运行、内置签到或自动化任务。
 
-- 版本：**v4.0.0**
+- 版本：**v4.0.1**
 - 许可：**MIT**
 - 平台：Windows 10 / 11
 
@@ -129,6 +129,12 @@ v2.4.1 及之前读取本机明文登录态 `workbuddy-desktop.info` 取令牌�
 ```
 
 令牌不落盘；落盘的只有经数据保护接口加密的 32 字节派生密钥。
+
+---
+
+## 分享版构筑（share-build）
+
+对外分享用加密版 exe 的构筑器入库于 `share-build/`（`build.py` + `BUILD.md`）；产物落平级 `checkin-secure-build/`（**不入源码库**）。v4.0.1 起构筑过程**直取源码真源**：`sync` 按精确白名单（顶层 5 + `core/` 8 + `gui/` 9 + `plugins/` 3，排除 `tests/`、`field_probe.py`、`build.py`、`boot.py`）从 `host/` 拉取到产物目录 `.work/` 中间态（每次清空），`patch` 做静态化改造（runpy→静态 import、路径基准改 exe 目录、零 config.json），`nuitka` 编译后 `verify`。主仓源码零改动；源码改到 patch 锚点行时构筑器 fail-closed 报停并提示更新 `PATCH_RULES`。机检 `host/tests/test_share_build.py` 6 项守白名单/锚点/静态化链。详见 `share-build/BUILD.md`。
 
 ---
 

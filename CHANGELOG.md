@@ -4,6 +4,17 @@
 
 ---
 
+## v4.0.1（2026-12-15）
+
+**分享版构筑器重构：直取源码真源 + 静态化适配 v4.0.0 + 构筑器入库**
+
+- **诉求**：阁主指令「开始推进分享版重构」——新增入库子目录存构筑器脚本/文档；构筑产物仍留 `checkin-secure-build/`，构筑不再先复制源码、改为直接从真源拉取；按通用施工计划书规范取证研判→编制→复审→施工。补充提醒：源码中开发/测试专用脚本（`tests/`、`field_probe.py` 等）分享版不需要。
+- **取证**：旧 `checkin-secure-build/build.py` 完全失效——`DATA_FILES=("config.json",)` 因主仓已删 config.json 使 sync 首步必死；9 条 PATCH_RULES 锚点几乎全指向已消失的旧符号（`tray_host._payload`、`payload._discover_plugins`、`WB_CHECKIN_CONFIG`）；`PY_FILES` 无 `core/`/`gui/` 包。裁定：入库目录 `share-build/`、中间态产物目录 `.work/`、旧 build.py/BUILD.md/manifest 迁入后删除。
+- **实现**：构筑器从自身位置动态推导真源/产物路径（无硬编码）；`sync` 按精确白名单（顶层 5 + core 8 + gui 9 + plugins 3 = 25 文件，排除 boot/build/field_probe/tests）从真源拉取到 `.work/`（每次清空，取消持久 src/ 副本）；`patch` 11 处锚点做三层静态化（boot→secure_boot 静态入口、gui/bootstrap runpy→import payload + 托盘符号注入、core/plugins runpy→静态 import 三插件 + setattr 注入 + vars(ns)）+ 五处路径基准改 `WB_SECURE_BASE or sys.argv[0]`；零 config.json（`_seed_config` 退役、静态种子在 defaults）。构筑器与文档入库 `share-build/`，产物目录旧脚本与 src/ 删除、dist/ 产物未动。修正静态化相对导入错误（`from . import` → `import plugins.*`，由源码态结构探针抓出）。托盘符号注入时序：先在 payload globals 就位再由顶层转发循环送 core（等价 runpy init_globals）。
+- **验证**：11 锚点全命中、fail-closed 复核 runpy 清零；源码态结构探针证明 PLUGIN_GRAPH 3 插件/4 tick/13 注入符号非空壳；新增 `test_share_build.py` 6 项（白名单/排除/包标记/锚点/无 config/临时目录 sync+patch），全套机检 20→26 项全绿；`build.py all` 全链编译 + 隔离冒烟（见完工戳）。
+- **边界**：主仓 `host/**` 源码零改动（红线）；产物仍落 dist/、未入库；未推送，由阁主手动。
+- **版本**：v4.0.0 → v4.0.1（构筑器新增 + 分享版适配，S4 patch）。
+
 ## v4.0.0（2026-12-15）
 
 **架构彻底重构：基建单一真相源 + 业务真插件化（方向一+二+三）+ 删除 config.json**
