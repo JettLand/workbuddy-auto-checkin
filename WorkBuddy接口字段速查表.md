@@ -181,7 +181,7 @@
 | 连登与活跃接口 | `/activity/growth/streak`、`/activity/growth/heatmap`、`/activity/growth/redeem` 等，网页端与客户端共用 |
 | 双域等价 | `www.workbuddy.cn` 与 `copilot.tencent.com` 对同一签到状态请求返回一致：今日已签、当日积分、连续签到天数相同；连登状态接口在两域均可达 |
 | 鉴权通道 | 两条并行：客户端签到用 `Authorization: Bearer <访问令牌>` 另附 `X-User-Id`、`X-Domain`；网页端同源请求靠登录会话 cookie（`session`／`session_2`）自动携带，不带 Authorization 头。两条通道对同一状态接口均可鉴权通过 |
-| 会话 cookie | 键名 `session`／`session_2`，Chrome/Edge 以应用绑定加密（v20）存储，浏览器进程外不可解密；浏览器同源请求自动携带。未登录访问受保护路径返回 401 `invalid_token`／`session expired or invalid` 并清空 cookie；账号路径未登录返回 302 跳转身份提供方授权端点（`client_id=console`） |
+| 会话 cookie | 键名 `session`／`session_2`，Chrome/Edge 以应用绑定加密（v20）存储，浏览器进程外不可解密；浏览器同源请求自动携带。观测：微信联动登录与账号密码登录两种通道下，两键的浏览器侧 Expires 读数一致；一次观测为 2026-12-15 登录、Expires 2026-12-22 10:46（UTC+8）。未登录访问受保护路径返回 401 `invalid_token`／`session expired or invalid` 并清空 cookie；账号路径未登录返回 302 跳转身份提供方授权端点（`client_id=console`） |
 | cookie 鉴权实测 | 已登录网页端内，仅带会话 cookie、不带 Bearer 头，`POST /billing/meter/checkin-activity-status` 返回 200 `code=0` 及真实今日状态；cookie 单独即可完成该接口鉴权。签到写接口 `daily-checkin` 与状态接口同鉴权体系，未单独验证其 cookie 鉴权 |
 | 接口路径拼接 | 根地址已含 `/v2`；签到与状态接口在根地址下直接以 `/billing/...`、`/activity/...` 拼接，重复添加 `/v2` 返回 404 |
 
