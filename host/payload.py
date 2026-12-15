@@ -12,7 +12,7 @@ from core import plugins as _plugins
 from core import daemon as _daemon
 from core.logging import (log, _alert, _infer_tag, _switch_on)
 from core.http import post, get, post_stream, _resp_data
-from core.config import (BASE, CONFIG_FILE, RUNTIME_FILE, SCHEDULE, _read_cfg,
+from core.config import (BASE, RUNTIME_FILE, SCHEDULE, _read_cfg,
                          _save_config, _parse_hhmm, _schedule_from_cfg,
                          next_run_at, _token_expiry_info)
 from core.plugins import (PLUGINS, _VERIFY_FN, _RETRY_FN, _plugin_injected,

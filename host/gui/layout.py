@@ -9,7 +9,6 @@ import runpy
 import threading
 import time
 
-from defaults import DEFAULT_CONFIG
 from .state import _state
 from .win32 import *  # noqa: F401,F403
 from .win32 import (U, S, K, A, G, C, w, LRESULT, WNDPROC, _base,

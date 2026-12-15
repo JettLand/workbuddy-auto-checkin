@@ -1,7 +1,8 @@
 # -*- coding: utf-8 -*-
-"""静态默认配置源：config.json 误删/损坏时的唯一不可派生兜底。
+"""静态配置唯一真源：core.config._read_cfg 以此起步，再叠加 state/runtime.json 覆盖层。
 
-DEFAULT_CONFIG 与 config.json 逐键值一致（双向相等）；两者任一改动须同步另一处。
+config.json 已删除，本表是全工程唯一的静态配置种子（代码内、不可派生）；
+改静态默认值只改本表，运行时用户设置仍写 state/runtime.json、绝不改本表。
 仅含静态种子键；运行时派生键（turing_addon_dir / turing_product_version /
 autostart_background）不入此表，其内联兜底在各调用点原样保留。
 """

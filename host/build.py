@@ -2,7 +2,7 @@
 """一键重打包脚本（图标与外置文件零记忆依赖）。
 
 流程：
-  1. 从 config.json 指定的入口脚本内嵌常量 TICON_B64 解码出完整 ICO 字节，
+  1. 从内联入口脚本（DEFAULT_ENTRY）内嵌常量 TICON_B64 解码出完整 ICO 字节，
      落临时目录生成 icon.ico（不依赖 Pillow、不新增图片文件）；
   2. 以固化参数调 PyInstaller 重打包 exe（--icon 指向临时 ico），
      exe 直接产出到本目录（与外置脚本同目录，单一目录交付）；
@@ -11,11 +11,12 @@
 用法（须用带 PyInstaller 的解释器执行）：
     <python-with-pyinstaller> host/build.py
 
-注意：改外置 .py / config.json 不需要重打包（exe 运行时从自身
-目录加载）；仅 boot.py 自身或 Python 依赖集合变化时才运行本脚本。
+注意：改外置 .py 不需要重打包（exe 运行时从自身目录加载）；
+仅 boot.py 自身或 Python 依赖集合变化时才运行本脚本。
+静态配置种子在 defaults.py（代码内），运行时覆盖在 state/runtime.json，
+均外置可改、不需重打包。
 """
 import base64
-import json
 import os
 import re
 import shutil
@@ -32,16 +33,11 @@ HIDDEN = ["cryptography", "ctypes", "ctypes.wintypes", "shutil", "time",
 
 
 def icon_to_temp():
-    # 图标字节源随入口脚本走（入口名由 config.json 指定）。
-    try:
-        with open(os.path.join(BASE, "config.json"), "r",
-                  encoding="utf-8-sig") as f:
-            entry = (json.load(f) or {}).get("entry_script") or DEFAULT_ENTRY
-    except Exception:
-        entry = DEFAULT_ENTRY
+    # 图标字节源随入口脚本走（入口名内联于 build，config.json 已删除）。
+    entry = DEFAULT_ENTRY
     if not (isinstance(entry, str) and entry == os.path.basename(entry)
             and ".." not in entry):
-        raise RuntimeError("config.json 的 entry_script 不是合法的同类目录文件名")
+        raise RuntimeError("入口脚本名不是合法的同类目录文件名")
     src = open(os.path.join(BASE, entry), encoding="utf-8").read()
     m = re.search(r'TICON_B64\s*=\s*\(\s*"([^"]+)"', src)
     if not m:

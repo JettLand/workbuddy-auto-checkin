@@ -2,12 +2,11 @@
 """从 tray_host.py 拆分：配置读写/设置页/自启动/提示气泡。"""
 
 import ctypes
-import json
 import os
 import sys
 import time
 
-from defaults import DEFAULT_CONFIG
+from core.config import _read_cfg as _core_read_cfg, _save_config, RUNTIME_FILE
 from .state import _state
 from .win32 import *  # noqa: F401,F403
 from .win32 import (U, S, K, A, G, C, w, LRESULT, WNDPROC, _base,
@@ -29,31 +28,12 @@ def _host_dbg(msg):
     if _host_verbose():
         _host_log(msg)
 
-def _config_path():
-    """静态种子 config.json：与 payload 同目录（程序同目录）。"""
-    return os.environ.get("WB_CHECKIN_CONFIG") or os.path.join(
-        _base(), "config.json")
-
-def _runtime_path():
-    """运行时覆盖层 state/runtime.json：路径由 config 所在目录派生。"""
-    return os.environ.get("WB_CHECKIN_RUNTIME") or os.path.join(
-        os.path.dirname(_config_path()), "state", "runtime.json")
-
 def _read_cfg():
-    """默认源 → 静态种子 → 运行时覆盖层（后者优先）；坏文件降级不抛异常。
+    """配置读取单一入口：委托 core.config（静态种子 DEFAULT_CONFIG → 运行时覆盖层）。
 
-    以 DEFAULT_CONFIG 起步，config.json 误删/损坏时仍返回完整默认配置。
+    保留本符号名供 gui.bootstrap/layout 经 re-export 调用；实现唯一真源在 core。
     """
-    merged = dict(DEFAULT_CONFIG)
-    for path in (_config_path(), _runtime_path()):
-        try:
-            with open(path, "r", encoding="utf-8-sig") as f:
-                data = json.load(f)
-            if isinstance(data, dict):
-                merged.update(data)
-        except (OSError, ValueError):
-            continue
-    return merged
+    return _core_read_cfg()
 
 def _autostart_cmd():
     """自启动命令动态推导：冻结态为 exe 本体（boot 逻辑已冻结在内）；
@@ -178,20 +158,8 @@ def _settings_save():
             _state["chk_autostart_bg"], BM_GETCHECK, 0, 0) == BST_CHECKED)
     vals["autostart_background"] = bool(want_bg)
     try:
-        rp = _runtime_path()
-        try:
-            with open(rp, "r", encoding="utf-8-sig") as f:
-                cfg = json.load(f)
-            if not isinstance(cfg, dict):
-                cfg = {}
-        except (OSError, ValueError):
-            cfg = {}
-        cfg.update(vals)
-        os.makedirs(os.path.dirname(rp), exist_ok=True)
-        tmp = rp + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(cfg, f, ensure_ascii=False, indent=2)
-        os.replace(tmp, rp)
+        # 写盘单一出口：委托 core.config._save_config（读 runtime → 合并 → 原子写回）
+        _save_config(vals)
         # 运行时即时生效：同步刷新日志开关缓存，避免"点了保存却没变化"
         if "host_verbose" in vals:
             global _HOST_VERBOSE
@@ -261,4 +229,4 @@ def _hint_show(text):
         # 落盘日志则表现为「无反应」假象——必须显式留痕。
         _host_log("提示气泡显示失败：%r" % (e,))
 
-__all__ = ["_host_verbose","_host_dbg","_config_path", "_runtime_path", "_read_cfg", "_settings_load", "_settings_save", "_autostart_cmd", "_autostart_enabled", "_autostart_set", "_autostart_lock_sync", "_hint_show", "_hint_show_impl", "_hint_expire"]
+__all__ = ["_host_verbose","_host_dbg", "_read_cfg", "_settings_load", "_settings_save", "_autostart_cmd", "_autostart_enabled", "_autostart_set", "_autostart_lock_sync", "_hint_show", "_hint_show_impl", "_hint_expire"]

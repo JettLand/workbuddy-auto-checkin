@@ -11,33 +11,32 @@ from defaults import DEFAULT_CONFIG
 from .logging import log
 
 BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-CONFIG_FILE = os.environ.get("WB_CHECKIN_CONFIG") or os.path.join(
-    BASE, "config.json")
+# 配置静态种子唯一源＝defaults.DEFAULT_CONFIG（代码内）；运行时代入 runtime 覆盖层。
+# config.json 已删除，RUNTIME_FILE 直接由 BASE 派生，不再依赖种子文件目录。
 RUNTIME_FILE = os.environ.get("WB_CHECKIN_RUNTIME") or os.path.join(
-    os.path.dirname(CONFIG_FILE), "state", "runtime.json")
+    BASE, "state", "runtime.json")
 SCHEDULE = [(0, 5)]
 
 def _read_cfg():
-    """默认源 → 静态种子 → 运行时覆盖层（后者优先）；坏文件降级不抛异常。
+    """静态种子 DEFAULT_CONFIG → 运行时覆盖层（后者优先）；坏文件降级不抛异常。
 
-    以 DEFAULT_CONFIG 起步，config.json 误删/损坏时仍返回完整默认配置。
+    以 DEFAULT_CONFIG 起步，runtime.json 误删/损坏时仍返回完整静态默认配置。
     """
     merged = dict(DEFAULT_CONFIG)
-    for path in (CONFIG_FILE, RUNTIME_FILE):
-        try:
-            with open(path, "r", encoding="utf-8-sig") as f:
-                data = json.load(f)
-            if isinstance(data, dict):
-                merged.update(data)
-        except (OSError, ValueError):
-            continue
+    try:
+        with open(RUNTIME_FILE, "r", encoding="utf-8-sig") as f:
+            data = json.load(f)
+        if isinstance(data, dict):
+            merged.update(data)
+    except (OSError, ValueError):
+        pass
     return merged
 
 def _save_config(updates, cfg=None):
     """原子写回运行时覆盖层 state/runtime.json 的若干键（tmp+dump+replace）。
 
     只写 updates 涉及的键：先读 runtime 现状（缺失/损坏→空 dict）再合并，
-    绝不触碰静态种子 config.json。失败记日志返回 False，不抛异常。
+    代码内静态种子 DEFAULT_CONFIG 恒只读。失败记日志返回 False，不抛异常。
     cfg 形参保留兼容既有调用签名，不再作为合并基准。
     """
     try:
@@ -110,6 +109,6 @@ def next_run_at(cfg=None):
     return (now + datetime.timedelta(days=1)).replace(
         hour=hour, minute=minute, second=0, microsecond=0)
 
-__all__ = ["BASE", "CONFIG_FILE", "RUNTIME_FILE", "SCHEDULE", "_read_cfg",
+__all__ = ["BASE", "RUNTIME_FILE", "SCHEDULE", "_read_cfg",
            "_save_config", "_parse_hhmm", "_schedule_from_cfg", "next_run_at",
            "_token_expiry_info"]

@@ -117,21 +117,20 @@ class TestModularity(unittest.TestCase):
         """M7: 配置解析/时点/拓扑/路径派生行为等价。"""
         import core.config as C
         import core.plugins as P
-        # 路径派生
+        # 路径派生（config.json 已删除：CONFIG_FILE 不复存在，runtime 由 BASE 派生）
         self.assertEqual(C.BASE, HOST)
-        self.assertEqual(C.CONFIG_FILE, os.path.join(HOST, "config.json"))
+        self.assertFalse(hasattr(C, "CONFIG_FILE"), "CONFIG_FILE 应随 config.json 退役")
         self.assertEqual(C.RUNTIME_FILE, os.path.join(HOST, "state", "runtime.json"))
-        # 配置解析：验证「DEFAULT → config.json → runtime.json」三层覆盖语义，
+        # 配置解析：验证「DEFAULT_CONFIG → runtime.json」两层覆盖语义，
         # 不断言具体时点值（用户可改的运行时数据）。
         import json
         from defaults import DEFAULT_CONFIG
-        disk = json.load(open(C.CONFIG_FILE, encoding="utf-8-sig"))
-        self.assertEqual(disk, DEFAULT_CONFIG)  # 静态双源一致
+        self.assertFalse(os.path.exists(os.path.join(HOST, "config.json")),
+                         "config.json 应已删除")
         runtime = {}
         if os.path.isfile(C.RUNTIME_FILE):
             runtime = json.load(open(C.RUNTIME_FILE, encoding="utf-8-sig"))
         expected = dict(DEFAULT_CONFIG)
-        expected.update(disk)
         expected.update(runtime)  # 运行时覆盖层最终优先
         cfg = C._read_cfg()
         self.assertEqual(cfg.get("checkin_time"), expected.get("checkin_time"))
@@ -349,9 +348,20 @@ class TestModularity(unittest.TestCase):
         defaults.py 被 core/config、gui/bootstrap/layout/settings 四处 import，
         却不在 boot.py 前置检查的 required_files 内，缺文件时拖到 import 期才炸。
         """
-        req = set(json.load(open(os.path.join(HOST, "config.json"),
-                                 encoding="utf-8-sig"))["required_files"])
-        # 顶层被 from X import 的本地模块（defaults 被 core/config + gui 三处依赖）
+        # config.json 已删除：入口/必需清单内联于 boot.py。禁止 import boot
+        # （其顶层 runpy.run_path 会拉起整个程序），改用 AST 静态取值。
+        boot_tree = ast.parse(open(os.path.join(HOST, "boot.py"),
+                                   encoding="utf-8").read())
+        boot_anchors = {}
+        for node in boot_tree.body:
+            if isinstance(node, ast.Assign) and len(node.targets) == 1 \
+                    and isinstance(node.targets[0], ast.Name):
+                name = node.targets[0].id
+                if name in ("DEFAULT_ENTRY", "DEFAULT_REQUIRED"):
+                    boot_anchors[name] = ast.literal_eval(node.value)
+        req = set(boot_anchors["DEFAULT_REQUIRED"])
+        self.assertEqual(boot_anchors["DEFAULT_ENTRY"], "tray_host.py")
+        # 顶层被 from X import 的本地模块（defaults 被 core/config + gui 依赖）
         topdeps = {"payload.py", "wbcredential.py", "logutil.py", "defaults.py"}
         self.assertTrue(topdeps <= req,
                         "required_files 漏顶层依赖: %s" % sorted(topdeps - req))
