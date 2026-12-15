@@ -13,10 +13,9 @@ TICON_B64 = ("AAABAAQAEBAAAAEAIAC6AAAARgAAACAgAAABACAAIgEAAAABAAAwMAAAAQAgAN8BAA
 
 from gui.state import _state
 from gui.win32 import (U, S, K, A, G, C, WNDPROC, _base, _host_log)
-from gui.settings import (_config_path, _runtime_path, _read_cfg,
-                          _settings_load, _settings_save, _autostart_cmd,
-                          _autostart_enabled, _autostart_set, _hint_show,
-                          _host_verbose, _host_dbg)
+from gui.settings import (_read_cfg, _settings_load, _settings_save,
+                          _autostart_cmd, _autostart_enabled, _autostart_set,
+                          _hint_show, _host_verbose, _host_dbg)
 from gui.logview import _log_path, _log_load_full, _log_append, _refresh_log
 from gui.search import _find, _find_next, _find_prev, _search_show
 from gui.tray import _notify, _balloon, _menu, _tray_register, _proc

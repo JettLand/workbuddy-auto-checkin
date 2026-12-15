@@ -415,6 +415,42 @@ class TestModularity(unittest.TestCase):
             self.assertNotIn("\nMETA =", src, "%s 不得用 META（D4）" % f)
             self.assertIn("\nSPEC = PluginSpec(", src, "%s 须用 SPEC" % f)
 
+    def test_r14_entry_import_symbols_exist(self):
+        """R14（v4.0.0 冒烟回归）：薄入口从 gui/core import 的符号须真实存在。
+
+        防 B1 删 gui.settings._config_path 后 tray_host 孤儿 import 未同步、
+        冻结态 exe 启动即 ImportError 的盲区（机检此前只扫 gui/core 内部）。
+        """
+        for entry in ("tray_host.py", "payload.py"):
+            tree = ast.parse(open(os.path.join(HOST, entry),
+                                  encoding="utf-8").read())
+            for node in ast.walk(tree):
+                if not isinstance(node, ast.ImportFrom) or not node.module:
+                    continue
+                mod = node.module
+                target = None
+                if mod.startswith("gui."):
+                    target = os.path.join(HOST, "gui", mod.split(".")[-1] + ".py")
+                elif mod.startswith("core.") or mod in ("core",):
+                    target = os.path.join(HOST, "core",
+                                          mod.split(".")[-1] + ".py") if "." in mod else None
+                if not target or not os.path.isfile(target):
+                    continue
+                ttree = ast.parse(open(target, encoding="utf-8").read())
+                defined = set()
+                for n in ast.walk(ttree):
+                    if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef,
+                                      ast.ClassDef)):
+                        defined.add(n.name)
+                    elif isinstance(n, ast.Assign):
+                        for t in n.targets:
+                            if isinstance(t, ast.Name):
+                                defined.add(t.id)
+                for alias in node.names:
+                    self.assertIn(alias.name, defined,
+                                  "%s 从 %s import %s 但目标未定义"
+                                  % (entry, mod, alias.name))
+
     def test_r13_state_machine_golden(self):
         """R13（v4.0.0）：phase 状态机行为 golden + 能力校验负向。"""
         import core.plugins as P
