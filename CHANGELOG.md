@@ -13,6 +13,7 @@
 - **实现**：①时间变更分支改为重算 `target` + 记 `next run at` + `continue` 继续等待，仅 `remaining<=0` 真正到点才 `_run("schedule")`；新增留痕 `签到时间已修改：%s -> %s，重排下次运行`（归 `sched` 标签）。②`ES_READONLY` 常量订正为 `0x800` 并加防再踩注释。
 - **验证**：`py_compile` 两文件全绿；调度注入测试两场景全过（变更只跑 startup、不签到、日志文案精确且归 sched；到点仍 startup+schedule 正常签到）；Win32 ctypes 实测建 EDIT 发 `WM_CHAR`——`0x400` 文本变化（复现 bug）、`0x800` 不变（只读生效）。临时脚本均清理。
 - **边界**：补丁号（两处运行缺陷修正，业务判据与配置结构零改动）；日志区此前多年一直可编辑但未改落盘，修复仅收紧交互、不影响日志内容；boot 零改动、主 exe 不重打包；推送由阁主手动。
+- **同版并入：确认保存即时生效**：阁主意图为点保存后新设置即时生效、不等唤醒周期被动刷新。`_state` 增 `cfg_wake` 事件，_settings_save 写盘后置位，`_payload()` 经 `init_globals` 注入；payload 等待点由固定 `time.sleep` 改为 `wake.wait(timeout)`（置位即醒、醒后清脉冲防忙循环；无注入退回 sleep），醒来重读配置走上述重排分支，不到点不签到。浮动提示改为「设置已保存，即时生效」。验证：py_compile 全绿；FakeEvent 三场景全过——置位即醒重排不签到、预置位不丢、无注入退回 sleep、timeout 恒定无忙循环。
 
 ## v3.24.5（2026-12-15）
 

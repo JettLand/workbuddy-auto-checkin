@@ -236,7 +236,8 @@ _state = {"nid": None, "gui": None, "tab": None,
           "log_pos": None, "log_carry": b"",
           "poll_fast": False, "poll_idle": 0,
           "cur_text": "", "hist_text": "",
-          "stop": threading.Event(), "last_menu": 0.0, "mutex": None}
+          "stop": threading.Event(), "last_menu": 0.0, "mutex": None,
+          "cfg_wake": threading.Event()}
 
 
 def _base():
@@ -823,7 +824,8 @@ def _payload():
     if os.path.isfile(p):
         runpy.run_path(p, run_name="__main__",
                        init_globals={"_tray_notify": _notify,
-                                     "_tray_balloon": _balloon})
+                                     "_tray_balloon": _balloon,
+                                     "_cfg_wake": _state["cfg_wake"]})
 
 
 def _menu(hwnd):
@@ -1093,6 +1095,8 @@ def _settings_save():
             global _HOST_VERBOSE
             _HOST_VERBOSE = vals["host_verbose"]
         _host_log("设置已保存：%s" % vals)
+        # 即时唤醒 payload 重读配置（脉冲：未进 wait 时也保持 set，不丢唤醒）
+        _state["cfg_wake"].set()
         # 注册表自启动联动：runtime 先落盘，_autostart_cmd 才能读到最新
         # autostart_background 生成带/不带 --background 的正确命令。
         # 无条件重写（含关闭时删值）：保证命令标志与设置页勾选态始终一致。
@@ -1103,7 +1107,7 @@ def _settings_save():
             _host_log("开机自启(设置页)失败：%s" % e)
         # 开关打开后，本行及后续流水立即落盘；关闭时本行也不再出现
         _host_dbg("settings applied: host_verbose=%s" % _host_verbose())
-        _hint_show("设置已保存；时间于下一个唤醒周期生效（≤60 秒），日志开关即时生效")
+        _hint_show("设置已保存，即时生效")
     except (OSError, ValueError) as e:
         _host_log("设置写入失败：%s" % e)
         _hint_show("设置保存失败，请检查日志")

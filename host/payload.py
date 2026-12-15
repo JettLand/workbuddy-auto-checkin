@@ -494,8 +494,16 @@ def main():
             remaining = (target - datetime.datetime.now()).total_seconds()
             if remaining <= 0:
                 break
-            time.sleep(min(remaining, SLEEP_SLICE_S))
-            # 每次唤醒重读 config：签到时间变更只重排 target，不触发签到（≤60s 生效）
+            # 设置页保存后 GUI 置 cfg_wake 脉冲：立即重读配置重排时点；
+            # 无注入（单独跑 payload.py）时退回定时 sleep。wait 返回后清脉冲，
+            # 避免下一次 wait 立即返回造成忙循环。
+            wake = globals().get("_cfg_wake")
+            timeout = min(remaining, SLEEP_SLICE_S)
+            if wake is None:
+                time.sleep(timeout)
+            elif wake.wait(timeout):
+                wake.clear()
+            # 每次唤醒重读 config：签到时间变更只重排 target，不触发签到
             new_cfg = _read_cfg()
             old_sched = _schedule_from_cfg(cfg)
             new_sched = _schedule_from_cfg(new_cfg)
