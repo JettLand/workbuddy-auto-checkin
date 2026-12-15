@@ -495,11 +495,19 @@ def main():
             if remaining <= 0:
                 break
             time.sleep(min(remaining, SLEEP_SLICE_S))
-            # 每次唤醒重读 config：签到时间变更即重算 target（≤60s 生效）
+            # 每次唤醒重读 config：签到时间变更只重排 target，不触发签到（≤60s 生效）
             new_cfg = _read_cfg()
-            if _schedule_from_cfg(new_cfg) != _schedule_from_cfg(cfg):
+            old_sched = _schedule_from_cfg(cfg)
+            new_sched = _schedule_from_cfg(new_cfg)
+            if new_sched != old_sched:
+                fmt = "%02d:%02d"
+                log("签到时间已修改：%s -> %s，重排下次运行"
+                    % ("/".join(fmt % t for t in old_sched),
+                       "/".join(fmt % t for t in new_sched)), "sched")
                 cfg = new_cfg
-                break
+                target = next_run_at(cfg)
+                log("next run at " + target.strftime("%Y-%m-%d %H:%M:%S"))
+                continue
             cfg = new_cfg
         _run("schedule")
 

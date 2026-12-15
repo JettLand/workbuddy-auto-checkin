@@ -2,7 +2,7 @@
 
 > WorkBuddy 每日积分签到（仅 Windows）：自 v3.0.0 起由独立后台常驻程序执行，不依赖客户端运行、内置签到或自动化任务。
 
-- 版本：**v3.24.5**
+- 版本：**v3.24.6**
 - 许可：**MIT**
 - 平台：Windows 10 / 11
 
@@ -14,7 +14,7 @@
 | --- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 交付  | `host/` 单目录：exe + 外置 `.py`（`tray_host` / `payload` / `logutil` / `wbcredential`）+ `config.json` + `plugins/` 插件目录（签到/续期/活跃度）；可整体搬迁（含空格与非 ASCII 目录）          |
 | 入口链 | `wb-checkin-host.exe`（只冻结 `boot.py`）→ `config.entry_script`（默认 `tray_host.py`）→ `runpy` 加载 `payload.py` → `_load_plugins()` 扫 `plugins/*.py` 读各模块 `META` 自声明、`depends_on` 偏序拓扑定序后注入底座加载三插件；C″ 编排＝续签 guard 前置 → 签到 primary → 401 force 重跑 → 活跃度 tick |
-| 时点  | 签到 `checkin_time`=00:05（设置页「确认保存」可改，≤60 秒生效）；激活→补登↔兑换收敛循环＝每次启动与到点各跑一轮（同一流程）
+| 时点  | 签到 `checkin_time`=00:05（设置页「确认保存」可改，≤60 秒生效；变更只重排下次运行、不立即签到，并记一条留痕）；激活→补登↔兑换收敛循环＝每次启动与到点各跑一轮（同一流程）
 | 真相源 | 配置＝`host/config.json` 静态种子＋`host/state/runtime.json` 运行时覆盖（后者优先，不入库）；凭证＝本机 DPAPI 缓存＋客户端内存；签到状态＝`checkin-activity-status`；端点＝客户端 `app.asar` |
 | 权限  | AI 可 commit；**推送由阁主手动**                                                                                                                           |
 
