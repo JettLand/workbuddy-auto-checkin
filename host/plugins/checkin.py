@@ -6,12 +6,23 @@
 _parse_hhmm/SCHEDULE/_tray_notify/_tray_balloon/RETRY_MAX）
 由 payload 注入；底层模块 wbcredential 直接 import。
 """
-META = {
-    "name": "checkin", "role": "primary",
-    "ticks": ["_checkin_tick"], "switches": ["checkin_enabled"],
-    "depends_on": ["renewal"], "order": 20,
-    "desc": "登录令牌签到主节点：状态预检 + 签到 + 设备令牌",
-}
+from core.plugin_spec import PluginSpec
+
+SPEC = PluginSpec(
+    name="checkin", role="primary",
+    ticks=("_checkin_tick",), switches=("checkin_enabled",),
+    depends_on=("renewal",), order=20,
+    provides=frozenset({"checkin_result"}),
+    requires=frozenset({"cfg", "identity"}),
+    phase="primary",
+    hooks={
+        "token_invalid": "__force_renew_and_rerun__",  # 编排层内置动作
+        "ok": "verify_checkin",
+        "already (server confirmed)": "verify_checkin",
+        "error": "_retry_network",
+    },
+    desc="登录令牌签到主节点：状态预检 + 签到 + 设备令牌",
+)
 import datetime
 import json
 import os

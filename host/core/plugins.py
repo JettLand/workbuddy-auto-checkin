@@ -6,33 +6,31 @@ import runpy
 import sys
 
 from .logging import log, _alert
-from .http import get, post, post_stream, _resp_data
-from .config import _save_config, _parse_hhmm, _token_expiry_info, SCHEDULE
+from .plugin_spec import (PluginSpec, effective_phase, make_ctx,
+                          RETRY_MAX)
 
-RETRY_MAX = 6
 _BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _VERIFY_FN = None
 _RETRY_FN = None
 PLUGINS = []
 
 def _plugin_injected():
-    """插件底座符号（注入集 13：11 现行 + RETRY_MAX + _token_expiry_info）。"""
-    return {
-        "log": log, "_alert": _alert, "get": get, "post": post,
-        "post_stream": post_stream,
-        "_resp_data": _resp_data, "_save_config": _save_config,
-        "_parse_hhmm": _parse_hhmm, "SCHEDULE": SCHEDULE,
-        "RETRY_MAX": RETRY_MAX,
-        "_token_expiry_info": _token_expiry_info,  # renewal 用；runpy 多模块独立加载须各自注入
-        "_tray_notify": globals().get("_tray_notify"),
-        "_tray_balloon": globals().get("_tray_balloon"),
-    }
+    """插件底座符号：唯一来源 make_ctx()，解包出符号名注入 runpy。
+
+    符号名与改前逐项相等（插件函数体零改动）；ctx 是这些能力的单一真源，
+    符号名只是 ctx 的视图，不构成第二来源（D5 修正）。
+    """
+    ctx = make_ctx(
+        tray_notify=globals().get("_tray_notify"),
+        tray_balloon=globals().get("_tray_balloon"),
+    )
+    return vars(ctx).copy()
 
 def _discover_plugins(plugins_dir, injected):
-    """扫 plugins/*.py → runpy 读 META → 校验契约；返回有序节点列表。
+    """扫 plugins/*.py → runpy 读 SPEC（typed）→ 校验；返回有序节点列表。
 
     契约非法 / 导入失败 → 记 error 跳过该节点（防自锁）；重名 → ValueError(fail-fast)。
-    节点结构：{"name","role","ticks":[(fn,sw)...],"module","order","depends_on"}
+    节点结构：{"name","role","phase","spec","ticks":[(fn,sw)...],"module","order","depends_on"}
     """
     nodes, seen = [], set()
     for fn in sorted(os.listdir(plugins_dir)):
@@ -44,32 +42,33 @@ def _discover_plugins(plugins_dir, injected):
         except Exception as e:
             log("plugin load ERROR %s: %s: %s" % (fn, type(e).__name__, e))
             continue
-        meta = ns.get("META")
-        if not isinstance(meta, dict):
-            log("plugin meta invalid: %s: 缺少 META(dict)" % fn)
+        spec = ns.get("SPEC")
+        if not isinstance(spec, PluginSpec):
+            log("plugin spec invalid: %s: 缺少 SPEC(PluginSpec)" % fn)
             continue
-        name = meta.get("name")
-        role = meta.get("role")
-        ticks, switches = meta.get("ticks"), meta.get("switches", [])
-        if not name or role not in ("guard", "primary", "normal") \
-                or not isinstance(ticks, list) or not ticks \
-                or not isinstance(switches, list) or len(switches) != len(ticks) \
-                or any(not callable(ns.get(t)) for t in ticks):
-            log("plugin meta invalid: %s: 契约不合规" % fn)
+        if any(not callable(ns.get(t)) for t in spec.ticks):
+            log("plugin spec invalid: %s: tick 不可调用" % fn)
             continue
-        if name in seen:
-            raise ValueError("plugin config: 节点重名 %s" % name)
-        seen.add(name)
-        pairs = [(ns[t], switches[i]) for i, t in enumerate(ticks)]
-        # verify_checkin / _retry_network 随插件导出，编排层消费（非 tick、不入 PLUGINS）
-        if callable(ns.get("verify_checkin")):
-            globals()["_VERIFY_FN"] = ns["verify_checkin"]
-        if callable(ns.get("_retry_network")):
-            globals()["_RETRY_FN"] = ns["_retry_network"]
+        if spec.name in seen:
+            raise ValueError("plugin config: 节点重名 %s" % spec.name)
+        seen.add(spec.name)
+        pairs = [(ns[t], spec.switches[i]) for i, t in enumerate(spec.ticks)]
+        # 钩子目标（verify_checkin/_retry_network）由 SPEC.hooks 声明并随 ns 解析；
+        # B2 过渡：仍导出到 globals 供旧编排器消费（B4 状态机改读 PLUGIN_GRAPH）。
+        for hook_name in set(spec.hooks.values()):
+            if hook_name.startswith("__"):
+                continue  # 编排层内置动作，非插件 callable
+            target = ns.get(hook_name)
+            if callable(target):
+                if hook_name == "verify_checkin":
+                    globals()["_VERIFY_FN"] = target
+                elif hook_name == "_retry_network":
+                    globals()["_RETRY_FN"] = target
         nodes.append({
-            "name": name, "role": role, "ticks": pairs, "module": fn,
-            "order": meta.get("order", 999),
-            "depends_on": meta.get("depends_on") or [],
+            "name": spec.name, "role": spec.role,
+            "phase": effective_phase(spec), "spec": spec,
+            "ticks": pairs, "module": fn, "order": spec.order,
+            "depends_on": list(spec.depends_on),
         })
     return nodes
 

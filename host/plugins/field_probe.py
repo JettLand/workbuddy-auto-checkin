@@ -7,12 +7,17 @@
 
 定案完成后删除本文件即完全移除，不残留钩子。
 """
-META = {
-    "name": "field_probe", "role": "normal",
-    "ticks": ["_field_probe_tick"], "switches": ["field_probe_enabled"],
-    "depends_on": [], "order": 900,
-    "desc": "临时：存疑字段白名单采样到独立日志（间隔≥6 小时）",
-}
+from core.plugin_spec import PluginSpec
+
+SPEC = PluginSpec(
+    name="field_probe", role="normal",
+    ticks=("_field_probe_tick",), switches=("field_probe_enabled",),
+    depends_on=(), order=900,
+    provides=frozenset(), requires=frozenset({"cfg"}),
+    phase="normal",
+    hooks={},
+    desc="临时：存疑字段白名单采样到独立日志（间隔≥6 小时）",
+)
 import datetime
 import json
 

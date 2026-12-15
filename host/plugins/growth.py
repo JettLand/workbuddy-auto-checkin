@@ -5,13 +5,19 @@
 底座（log/_alert/get/post/_resp_data/_save_config/_parse_hhmm/SCHEDULE/
 _tray_balloon）由 payload 注入，本模块不 import payload（避免循环）。
 """
-META = {
-    "name": "growth", "role": "normal",
-    "ticks": ["_activation_tick", "_settle_tick"],
-    "switches": ["activation_enabled", "settle_enabled"],
-    "depends_on": ["checkin"], "order": 30,
-    "desc": "活跃度激活 + 连登补登/兑换收敛循环",
-}
+from core.plugin_spec import PluginSpec
+
+SPEC = PluginSpec(
+    name="growth", role="normal",
+    ticks=("_activation_tick", "_settle_tick"),
+    switches=("activation_enabled", "settle_enabled"),
+    depends_on=("checkin",), order=30,
+    provides=frozenset({"activity"}),
+    requires=frozenset({"cfg", "checkin_result"}),
+    phase="normal",
+    hooks={},
+    desc="活跃度激活 + 连登补登/兑换收敛循环",
+)
 import datetime
 import json
 import os

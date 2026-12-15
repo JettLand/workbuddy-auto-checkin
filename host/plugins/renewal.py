@@ -8,12 +8,17 @@ write_renewed_session / token_expiry / route_a）。
 
 状态语义：success / skipped / failed，供编排层 C″ 与失败即弹（B2）消费。
 """
-META = {
-    "name": "renewal", "role": "guard",
-    "ticks": ["_renewal_guard"], "switches": ["renewal_enabled"],
-    "depends_on": [], "order": 10,
-    "desc": "令牌续期前置守卫：剩余不足或 401 时换发并写回",
-}
+from core.plugin_spec import PluginSpec
+
+SPEC = PluginSpec(
+    name="renewal", role="guard",
+    ticks=("_renewal_guard",), switches=("renewal_enabled",),
+    depends_on=(), order=10,
+    provides=frozenset({"token_fresh"}), requires=frozenset({"cfg"}),
+    phase="guard",
+    hooks={},  # 续签失败弹窗属编排层内置去重动作（D9），插件不自处理
+    desc="令牌续期前置守卫：剩余不足或 401 时换发并写回",
+)
 import json
 import time
 import urllib.request
