@@ -4,6 +4,18 @@
 
 ---
 
+## v3.24.3（2026-12-15）
+
+**距下一档天数算法重做 + 存疑字段临时追踪插件 + 速查表语义订正**
+
+- **诉求**：日志 `redeem pending（…距下一档还差 15 天）` 与档位间隔矛盾（14d→28d 至多 14 天）；速查表多个天数字段凭单点观测下的「已实证」结论被跨天数据证伪；需持续追踪语义未明字段的原始回参。
+- **取证**：只读实时探测 `streak` + `redeem/summary` 得 `streak.days=15`、`next_tier=28d`、`next_tier_remaining=13`、`remaining_days=15`；历史单点观测为 `days=2`、`next_tier=7d`、`next_tier_remaining=2`、`remaining_days=5`。两点交叉证伪旧结论：`remaining_days` 随连登反升（5→15），非「门槛−连登天数」；`next_tier_remaining` 随连登反升（2→13），非「剩余档位数」。另 14d 兑换响应实证到账四键 50/3/1/1 且 `remaining_days=0` 档仍锁。
+- **实现**：`growth._next_tier_remaining_days()` 以 `min(locked 档 tiers[].days) − streak.days` 计算距下一档天数，输入全取服务端权威值（档门槛／档状态／连登天数），只做减法不自造；取不到权威值或结果≤0 时降级原文案，不再读语义矛盾的 `remaining_days`。
+- **诊断**：新增临时插件 `host/plugins/field_probe.py`（role=normal，每日一次，开关 `field_probe_enabled`），把四个只读接口完整回参采样到独立日志 `logs/field_probe.log`，令牌类字段脱敏、不触发写接口（兑换到账四键由 growth 现有 RAW 日志记录）；覆盖速查表全部存疑字段。不纳入分享版 exe，定案后删文件即完全移除、不残留钩子。
+- **订正**：速查表把 `remaining_days`／`next_tier_remaining` 的旧定性改为「语义待实证、旧结论证伪」并记录矛盾观测点，`streak.days`／`month_total_days` 探测值同步，redeem 四键改为已有真实响应实证；真相源说明、易混点、判据要点、取值表共 7 处重写，守中立／自足／简洁。
+- **验证**：py_compile 全绿；天数算法 7 个观测点注入测试全绿（早期 `7−2=5`、12-14 `28−14=14`、当前 `28−15=13`，无 locked 档／days 缺失／结果≤0／bool 值均正确降级）；探针真实采样产出日志、字段齐全、令牌未落盘，测试产物已清理。
+- **边界**：补丁号（日志展示算法修正＋诊断插件＋文档订正，业务判据仍只读 `tier_*_status`，未改）；探针默认启用、每日一次只读请求，config 写 `field_probe_enabled: false` 即关；boot 零改动、主 exe 不重打包；推送由阁主手动。
+
 ## v3.24.2（2026-12-15）
 
 **续期 skip 日志补全 + 速查表在线换发条目按编撰纪律订正**

@@ -8,7 +8,7 @@
 
 > 面向 agent 的字段辨义单一入口。三套体系存在**字段名近、语义远**的差异，本表按「字段全路径 → 所属体系/接口 → 真实语义 → 取值」对齐。  
 > **判据要点（先看）**：连登可领档位只看 `redemption_status.tier_*_status`（`available` / `claimed` / `locked`），服务端已算好天数；**不建议用任何「天数字段」自行推算**。详见第二节。  
-> 真相源（按可信度）：①**接口实时探测**（2026-12-08，只读 GET `streak`／`heatmap` ＋ 状态 POST，三接口同批响应，连登字段首选）②客户端内置资源（签到体系字段语义）③签到接口响应原文 ④12-07 客户端界面截图＋活跃地图 UI（历史佐证）。**字段语义建议有上述其一佐证；仅凭字段名推断的标「语义待实证」，不作为结论使用。**  
+> 真相源（按可信度）：①**接口实时探测**（多次，只读 GET `streak`／`heatmap` ＋ 状态 POST，三接口同批响应，连登字段首选）②客户端内置资源（签到体系字段语义）③签到接口响应原文 ④客户端界面截图＋活跃地图 UI（历史佐证）。**字段语义至少需一个观测点佐证；仅凭字段名或单点吻合定性的标「语义待实证」，不作为结论使用。天数字段在连登推进中出现过与初判相反的漂移，须多观测点交叉验证。**  
 > **取值列约定**：标「例：」仅为示例（示意格式/量级），**非当前真值、不作判据依据**。真值源：签到以接口实时响应为准，连登看接口 `tier_*_status`，`api_base` 以客户端接口配置为准。
 
 ## 一、三套体系字段对照（注意区分）
@@ -25,28 +25,28 @@
 | 活跃地图    | 同上                                            | `data.today.score` / `status_text`                                             | 活跃分 / 状态文案；`is_active` 缺失时降级 `score>0`                                                                                   | 按响应，不直接取值                |
 | 连登奖励    | `GET /activity/growth/streak`                 | `data.streak.days`                                                             | **连续对话（活跃）天数**＝连登门槛，某日无活跃则计数归零重算                                                                                                 | 例：2（随实际累积变动）                 |
 | 连登奖励    | 同上                                            | `data.redemption_status.tiers[].credit/energy/cards/chances`                   | 三档奖励**定义**（已实证），四值顺序＝积分 `credit`／能量 `energy`／补登卡 `cards`／抽奖机会 `chances`：7d=0/2/1/1，14d=50/3/1/1，28d=150/5/1/1                          | 按响应                      |
-| 连登奖励    | `POST /activity/growth/redeem`                | `data.credit_granted` / `energy_granted` / `cards_granted` / `chances_granted` | **响应未实证**：到账结果按积分/能量/补登卡/抽奖机会四键读取；2026-12-08 探测三档全 `locked`，未触发写接口。四值出现 `None` 即键名漂移  | 待实证                      |
+| 连登奖励    | `POST /activity/growth/redeem`                | `data.credit_granted` / `energy_granted` / `cards_granted` / `chances_granted` | 到账结果按积分/能量/补登卡/抽奖机会四键读取，已由真实兑换响应核实（14d＝50/3/1/1）。响应另含 `remaining_days`，其语义与连登状态接口的同名字段均未实证   | 按响应                      |
 | 连登补登    | `GET /activity/growth/streak`（同上端点）           | `data.makeup_cards`                                                            | **补登卡余额**：`{balance:N,max:M}`（亦兼容裸数字 / `makeup_card_count`）；用于断档补登，与签到缺卡无关                                              | 例：{balance:1,max:4}（探测值） |
 | 连登补登    | 同上                                            | `data.streak.makeup_dates`                                                     | **已补登日期列表**，作幂等排除（候选断档日须 ∉ 此表）                                                                                           | 例：[]（探测值）                |
 | 连登补登（写） | `POST /activity/growth/makeup-cards/use`      | body `{"target_date":"YYYY-MM-DD"}`                                            | 补登指定断档日：200+code 0 成功；400 `no makeup needed`＝已活跃/已补的正常竞争。**不带设备令牌**                                                      | 详见第五节                    |
 
 ## 二、连登接口「天数字段」易混点（重点）
 
-同一响应里多个含「天」字段，字段名近、语义各异，不宜互换当作「距解锁天数」。下表取值来自 2026-12-08 接口实时探测（三接口同批响应），历史截图仅作交叉佐证；标「待实证」者不作为结论使用：
+同一响应里多个含「天」字段，字段名近、语义各异，不宜互换当作「距解锁天数」。下表取值来自多次接口实时探测（三接口同批响应），观察值以「初值→现值」标注语义漂移；标「待实证」者不作为结论使用。天数字段的口径在连登推进中出现过与初判相反的漂移，凡依赖天数的结论均需多观测点交叉验证，单点吻合不足以定性：
 
 | 字段全路径                                   | 探测值         | 若当作「距解锁天数」应是 | 语义与证据等级                                                                          |
 | --------------------------------------- | ----------- | ------------ | -------------------------------------------------------------------------------- |
-| `data.streak.days`                      | 2           | 距 7d 差 5     | ✅ **已实证**：连续对话（活跃）天数＝连登门槛，某日无活跃则归零重算。热力图 12-06 无活跃、12-07/08 连续，故重计为 2                  |
-| `data.streak.month_total_days`          | 7           | 差 1          | ✅ **已实证**：当月累计活跃天数。热力图 2026-12 的 7 个活跃日（01/02/03/04/05/07/08）逐一吻合；与 `days` 是两套口径 |
-| `data.streak.month_consumed_days`       | 0           | —            | ⚠ **待实证**：疑为当月已消耗天数（与 `makeup_cards.balance=0` 同现），无响应体以外佐证                |
-| `data.streak.next_tier`                 | '7d'        | —            | ✅ **已实证**：下一档位标识，与 `remaining_days` 配对                                           |
-| `data.streak.next_tier_remaining`       | 2           | 差 2          | ✅ **已实证：剩余未解锁档位数**。当前 `next_tier=7d`，其后 14d/28d 共 2 档；**不是**距解锁天数                |
-| `data.redemption_status.remaining_days` | 5           | 差 5          | ✅ **已实证：距下一档还需的连续活跃天数**：`tiers[].days(7) − streak.days(2) = 5`，且下一档正是 `7d`       |
-| `data.redemption_status.tiers[].days`   | 7 / 14 / 28 | 档位门槛         | ✅ **已实证**：三档固定门槛（探测响应与活跃地图 7/14/28 节点一致）                                         |
+| `data.streak.days`                      | 2→15        | 距 7d 差 5     | ✅ 连续对话（活跃）天数＝连登门槛，某日无活跃则归零重算；与活跃地图逐日活跃记录吻合                                              |
+| `data.streak.month_total_days`          | 7→15        | 差 1          | ✅ 当月累计活跃天数；与热力图当月活跃日数逐一吻合，与 `days` 是两套口径                                                   |
+| `data.streak.month_consumed_days`       | 0           | —            | ⚠ **语义待实证**：疑为当月已消耗天数，无响应体以外佐证                                                |
+| `data.streak.next_tier`                 | '7d'→'28d'  | —            | ✅ 下一档位标识，随连登进度推进（7d→28d）；与天数字段是否配对未证实                                       |
+| `data.streak.next_tier_remaining`       | 2→13        | 差 2→差 13     | ⚠ **语义待实证、旧定性已证伪**：初判「剩余档位数」，连登推进后值由 2 升至 13；档位数至多 2，该解释不成立。数值随连登天数增长而升，与「距解锁天数」应递减相反；真实口径未明，不作判据                |
+| `data.redemption_status.remaining_days` | 5→15        | 差 5→差 15     | ⚠ **语义待实证、旧定性已证伪**：初判「距下一档天数」（7−2=5）；连登推进后该值由 5 升至 15，此时下一档为 28d、连登 15 天，按旧口径应为 13。兑换响应中该值为 0 而下一档仍锁。真实口径未明，不作判据        |
+| `data.redemption_status.tiers[].days`   | 7 / 14 / 28 | 档位门槛         | ✅ 三档固定门槛（探测响应与活跃地图 7/14/28 节点一致）                                                 |
 
-**两条易混点**：① `next_tier_remaining`（档位**数量**）≠ `remaining_days`（**天数**），数值可能巧合但口径完全不同；② `month_total_days`（月累计活跃）≠ `streak.days`（当前连续活跃），前者含归零重算前的日子。
+**三条易混点**：① `next_tier_remaining` 与 `remaining_days` 曾分别被解作「档位数量」与「天数」，两者语义均已证伪、口径未定，不可按旧解释使用；② `month_total_days`（月累计活跃）≠ `streak.days`（当前连续活跃），前者含归零重算前的日子；③ `is_streak_day` 属签到积分体系，与连登门槛无关。
 
-**判据要点**：`data.redemption_status.tier_7d_status` / `tier_14d_status` / `tier_28d_status`（`available` / `claimed` / `locked`）是服务端**权威判据**，已内含天数计算。程序只读状态：`available` 才 `POST redeem`，`locked` / `403`＝天数不足，`409`＝已领。不建议用「天数字段」推算可领档位。
+**判据要点**：`data.redemption_status.tier_7d_status` / `tier_14d_status` / `tier_28d_status`（`available` / `claimed` / `locked`）是服务端**权威判据**，已内含天数计算。程序只读状态：`available` 才 `POST redeem`，`locked` / `403`＝天数不足，`409`＝已领。不建议用「天数字段」推算可领档位。展示「距下一档还差 N 天」时，以上述权威值推算：取所有 `locked` 档 `tiers[].days` 最小值减 `streak.days`，取不到则省略该文案。
 
 ## 三、取值判据约定
 
@@ -56,7 +56,7 @@
 | 签到成功日志/气泡      | `daily-checkin`                  | `data.streak_days`（连续**签到**）                                                                                                                                                                                                                                                                                                                                                  |
 | 缺卡复核           | `checkin-activity-status`                     | `today_checked_in is True and today_credit > 0`（**双条件**）；`checkin_dates` 恒 null 已弃用                                                                                                                                                                                                                                                                                           |
 | 活跃度判定（激活/补登共用） | `heatmap`                     | `data.today.is_active`，缺失降级 `score>0`（判据供激活/补登复用）                                                                                                                                                                                                                                                                                                                |
-| 连登兑换           | `streak` / `redeem`                     | `data.redemption_status.tier_*_status` + `data.redemption_status.tiers[]`；**判据只读 tier_*_status、不读天数字段**；pending 展示另读 `redemption_status.remaining_days` **仅作「距下一档还差 N 天」展示、不参与判据**                                                                                                                                                                                                                                              |
+| 连登兑换           | `streak` / `redeem`                     | `data.redemption_status.tier_*_status` + `data.redemption_status.tiers[]`；**判据只读 tier_*_status、不读天数字段**；pending 展示的「距下一档还差 N 天」由 `locked` 档 `tiers[].days` 最小值减 `streak.days` 推算，取不到则省略；`remaining_days` / `next_tier_remaining` 语义未实证、不作判据                                                                                                                                                                                                                                              |
 | 连登补登           | `streak` / `heatmap` | streak 与 heatmap 复用各自接口数据；断档＝`cells[].score==0` ∧ `start≤day<today` ∧ day∉`streak.makeup_dates`，`start=max(当月初, data.launch_date, 2026-06-17)`；`data.launch_date` 在**顶层**（探测＝2026-06-17，2026-06-17 是固定下限、防止起点过早）。按 `dates[]` 一轮补完（受 `balance` 递减约束）；400 竞争不扣卡继续下一张 |
 | 禁用字段           | `checkin-activity-status`                        | `data.week_checkin_days` / `data.week_progress`：实时探测为 0 / 全 false，与 `today_checked_in=true`、`streak_days=68` 矛盾，口径不明，不用于签到判定                                                                                                                                                                                                                                              |
 
@@ -64,7 +64,7 @@
 
 - **`/v2` 前缀在 `api_base` 内**：表中路径均为相对 `api_base` 的路径；`api_base` 真值以客户端接口配置为准，通常已含 `/v2` 后缀，拼接前先核对，不重复拼 `/v2`。
 - **`streak_days` ≠ `streak.days`**：前者扁平、属签到积分接口；后者嵌套 `data.streak`、属连登接口，值恒为连续对话天数。同名不同义。
-- **`next_tier_remaining` ≠ `remaining_days`**：前者是剩余档位数（探测值 2），后者是距下一档天数（探测值 5）；字段名相近，误用会把「还差 5 天」读成「差 2 档」。
+- **`next_tier_remaining` / `remaining_days` 口径未定**：两者曾被分别解作「剩余档位数」「距下一档天数」，均被后续观测证伪；字段名相近但语义未实证，按字段名推断会得出错误结论。
 - **签到与状态接口均 POST**；`checkin-status` 字段恒为零值（探测全零、与已签事实矛盾），不能作判据，真源是 `checkin-activity-status`。
 - 兑换接口**不带** `X-Device-Token`（签到须携带的设备令牌，兑换无需）；`client_token` 是请求里每次新生成的 UUID4，重复提交由服务端据此去重。
 

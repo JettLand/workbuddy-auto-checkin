@@ -105,6 +105,36 @@ def _streak_fetch(cfg, identity):
     return code, (_resp_data(text) if code == 200 else None)
 
 
+def _next_tier_remaining_days(rs, sdata):
+    """距下一档还差天数＝min(locked 档门槛) − 连登天数。
+
+    输入全取服务端权威值：档门槛 tiers[].days、档状态 tier_*_status、
+    连登天数 streak.days；仅做减法，不自造天数。服务端 remaining_days
+    观测与语义矛盾（同档位值可随连登增长反升），不作判据。取不到权威值
+    或结果≤0 返回 None，由调用方降级原文案。
+    """
+    tiers = rs.get("tiers") if isinstance(rs, dict) else None
+    streak = (sdata.get("streak") or {}) if isinstance(sdata, dict) else {}
+    cur = streak.get("days")
+    if (not isinstance(tiers, list) or not tiers
+            or not isinstance(cur, int) or isinstance(cur, bool)):
+        return None
+    locked = []
+    for t in tiers:
+        if not isinstance(t, dict):
+            continue
+        tier = t.get("tier")
+        status = rs.get("tier_%s_status" % tier) if tier else None
+        threshold = t.get("days")
+        if (status == "locked" and isinstance(threshold, int)
+                and not isinstance(threshold, bool)):
+            locked.append(threshold)
+    if not locked:
+        return None
+    rem = min(locked) - cur
+    return rem if rem > 0 else None
+
+
 def _redeem_attempt(identity, cfg):
     """查询连登状态并兑换 available 档位，返回 success/pending/error。
 
@@ -182,11 +212,10 @@ def _redeem_attempt(identity, cfg):
     if any_success:
         return "success", _granted
     if any_pending:
-        # 距下一档还差的天数：服务端 redemption_status.remaining_days 现成字段，
-        # 只读不推算（判据仍只看 tier_*_status）。字段缺失/为 0 却 pending
-        # 属矛盾态，降级原文案，避免输出「还差 0 天」误导。
-        rem = rs.get("remaining_days")
-        if isinstance(rem, int) and rem > 0:
+        # 距下一档天数由服务端权威值算出（locked 门槛最小值 − 连登天数），
+        # 不用语义矛盾的 remaining_days。取不到权威值降级原文案。
+        rem = _next_tier_remaining_days(rs, sdata)
+        if rem is not None:
             log("redeem pending（连登天数不足，距下一档还差 %s 天）" % rem)
         else:
             log("redeem pending（连登天数不足）")
