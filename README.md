@@ -2,7 +2,7 @@
 
 > WorkBuddy 每日积分签到（仅 Windows）：自 v3.0.0 起由独立后台常驻程序执行，不依赖客户端运行、内置签到或自动化任务。
 
-- 版本：**v3.24.9**
+- 版本：**v4.0.0**
 - 许可：**MIT**
 - 平台：Windows 10 / 11
 
@@ -12,10 +12,10 @@
 
 | 项   | 值                                                                                                                                                 |
 | --- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 交付  | `host/` 单目录：exe + 外置 `.py`（`tray_host` / `payload` / `logutil` / `wbcredential`）+ `config.json` + `plugins/` 插件目录（签到/续期/活跃度）；可整体搬迁（含空格与非 ASCII 目录）          |
-| 入口链 | `wb-checkin-host.exe`（只冻结 `boot.py`）→ `config.entry_script`（默认 `tray_host.py` 薄入口）→ `gui.bootstrap.main` 起 GUI 与托盘线程 → `runpy` 加载 `payload.py` 薄入口 → 转发 GUI 注入符号、显式触发 `core.plugins` 加载 → `_discover_plugins()` 扫 `plugins/*.py` 读 `META` 自声明、`depends_on` 偏序拓扑后注入底座加载四插件（5 tick）；`core.orchestrator` C″ 编排＝续签 guard 前置 → 签到 primary → 401 force 重跑 → 活跃度 tick |
+| 交付  | `host/` 单目录：exe + 外置 `.py`（`tray_host` / `payload` / `logutil` / `wbcredential` / `defaults`）+ `plugins/` 插件目录（签到/续期/活跃度）；可整体搬迁（含空格与非 ASCII 目录）          |
+| 入口链 | `wb-checkin-host.exe`（只冻结 `boot.py`）→ 内联入口 `tray_host.py` 薄入口 → `gui.bootstrap.main` 起 GUI 与托盘线程 → `runpy` 加载 `payload.py` 薄入口 → 转发 GUI 注入符号、显式触发 `core.plugins` 加载 → `_discover_plugins()` 扫 `plugins/*.py` 读 `SPEC` 类型化契约、`depends_on` 偏序＋能力校验后注入底座加载四插件（5 tick）；`core.orchestrator` phase 状态机＝guard → identity → primary → [401 force] → hooks 分派 → settle/normal |
 | 时点  | 签到 `checkin_time`=00:05（设置页「确认保存」可改，保存即时生效；变更只重排下次运行、不立即签到，并记一条留痕）；激活→补登↔兑换收敛循环＝每次启动与到点各跑一轮（同一流程）
-| 真相源 | 配置＝`host/config.json` 静态种子＋`host/state/runtime.json` 运行时覆盖（后者优先，不入库）；凭证＝本机 DPAPI 缓存＋客户端内存；签到状态＝`checkin-activity-status`；端点＝客户端 `app.asar` |
+| 真相源 | 配置＝`host/defaults.py` 的 `DEFAULT_CONFIG` 唯一静态种子（代码内）＋`host/state/runtime.json` 运行时覆盖（后者优先，不入库）；凭证＝本机 DPAPI 缓存＋客户端内存；签到状态＝`checkin-activity-status`；端点＝客户端 `app.asar` |
 | 权限  | AI 可 commit；**推送由阁主手动**                                                                                                                           |
 
 ### 三套体系（勿混）
@@ -38,9 +38,9 @@
 
 | 符号                                                | 语义                                | 文件                         |
 | ------------------------------------------------- | --------------------------------- | -------------------------- |
-| `entry_script` / `required_files`                 | 引导器入口与缺失检查清单                      | `config.json` / `boot.py`  |
+| `DEFAULT_ENTRY` / `DEFAULT_REQUIRED`              | 引导器入口与缺失检查清单（内联）              | `boot.py`                  |
 | `SCHEDULE` / `next_run_at(cfg)`                   | 签到时点常量／下次绝对目标时刻（60s 分段唤醒）          | `payload.py`               |
-| `PLUGINS` / 各插件 `META`                        | 插件编排列表（`role`=guard/primary/normal，模块内 `META` 自声明 + `depends_on` 拓扑定序） | `payload.py` / `plugins/`  |
+| `PLUGIN_GRAPH` / 各插件 `SPEC`                   | 插件执行图（`phase`=guard/identity/primary/settle/normal，模块内 `SPEC` 类型化自声明 + `depends_on` 偏序＋能力校验） | `core/plugins.py` / `plugins/`  |
 | `_renewal_guard` / `_renewal_endpoint`            | 令牌续期守卫（剩余<27 天或 401 force）／端点派生              | `plugins/renewal.py`       |
 | `checkin_time`                                    | 签到时点配置（设置页写盘）                     | `state/runtime.json`       |
 | `_alert`                                          | 统一告警通道（托盘气泡＋置顶模态窗）                | `payload.py`               |
@@ -81,12 +81,12 @@ v2.4.1 及之前读取本机明文登录态 `workbuddy-desktop.info` 取令牌�
 ## 架构概览
 
 ```
-后台常驻程序（host/：exe + 5 份外置 .py + config.json，共 7 文件）
+后台常驻程序（host/：exe + 5 份外置 .py + plugins/，配置收敛回脚本 defaults.py）
   │
   ├─ wb-checkin-host.exe  ← 仅冻结 boot.py
   │     BASE = dirname(sys.executable if frozen else __file__)
-  │     └─ 读 BASE/config.json → runpy.run_path(BASE/entry_script)
-  │        （缺字段回退默认，非法值 fail-closed 弹窗退出 2）
+  │     └─ 内联 DEFAULT_ENTRY → runpy.run_path(BASE/entry)
+  │        （必需清单内联 DEFAULT_REQUIRED，缺文件 fail-closed 弹窗退出 2）
   │
   ├─ tray_host.py  薄入口（保留 TICON_B64 图标锚 + re-export + 委托 gui.bootstrap.main）
   │     └─ 原 62 函数已拆入 gui/ 包；import 前先 sys.path.insert
@@ -112,14 +112,16 @@ v2.4.1 及之前读取本机明文登录态 `workbuddy-desktop.info` 取令牌�
   │     ├─ logging.py      日志/告警/标签推断/开关
   │     ├─ http.py         HTTP 客户端（post/get/post_stream）
   │     ├─ config.py       配置读写/调度时点/路径派生
-  │     ├─ plugins.py      插件目录发现/META 校验/偏序拓扑（5 tick / 4 插件）
-  │     ├─ orchestrator.py C″ 编排：renewal guard → checkin primary → 401 force → growth tick
+  │     ├─ plugin_spec.py  SPEC 类型化契约(PluginSpec) + make_ctx 能力单一源
+  │     ├─ plugins.py      目录发现/SPEC 校验/偏序拓扑+能力校验 → PLUGIN_GRAPH（5 tick / 4 插件）
+  │     ├─ orchestrator.py phase 状态机：guard→identity→primary→[401 force]→hooks→settle/normal
   │     └─ daemon.py       主调度循环（cfg_wake 即时唤醒，只重排不签到）
   │
-  ├─ plugins/  业务插件目录（各模块 META 自声明，depends_on 偏序拓扑定序）
-  │     ├─ renewal.py  META(guard,order=10)：剩余<27 天或 401 force → 换发 → 写回信封 → 失败即弹
-  │     ├─ checkin.py  META(primary,order=20,depends_on=[renewal])：签到链＋设备令牌＋图灵盾发现（自 payload 逐字节迁入）
-  │     └─ growth.py   META(normal,order=30,depends_on=[checkin])：拟真激活＋补登↔兑换收敛循环（8 轮上限）
+  ├─ plugins/  业务插件目录（各模块 SPEC 类型化自声明，depends_on 偏序＋provides/requires 能力校验）
+  │     ├─ renewal.py  SPEC(guard,phase=guard)：剩余<27 天或 401 force → 换发 → 写回信封 → 失败即弹
+  │     ├─ checkin.py  SPEC(primary,dep=[renewal],hooks=token_invalid/ok/error)：签到链＋设备令牌＋图灵盾发现
+  │     ├─ growth.py   SPEC(normal,dep=[checkin])：拟真激活＋补登↔兑换收敛循环（8 轮上限）
+  │     └─ field_probe.py  SPEC(normal,order=900)：存疑字段白名单采样（间隔≥6 小时）
   │
   └─ logutil.py  日志单一底座（路径/时间戳/追加/30 自然日裁剪，两写入端共用）
         → logs/daemon.log（GUI 实时展示），以 startup / schedule 标签区分
@@ -133,11 +135,11 @@ v2.4.1 及之前读取本机明文登录态 `workbuddy-desktop.info` 取令牌�
 ## 快速开始
 
 1. 确认本机 WorkBuddy 曾正确登录过一次（建立登录态与密钥缓存）。
-2. 确认 `host/` 下 exe 与 `tray_host.py`、`payload.py`、`logutil.py`、`wbcredential.py`、`config.json` 及 `plugins/` 目录（三插件各含 `META`）齐全，运行 `host/wb-checkin-host.exe`。日志区出现 `daemon started` → `device token ready len=...` → `startup trigger -> already`（当日已签短路）或 `checkin ... -> 200`（成功链）→ `next run at 次日 00:05:00` 即正常。每次启动先查服务端状态，未签才发签到请求，已签幂等跳过。随后跑激活→补登↔兑换收敛循环。
+2. 确认 `host/` 下 exe 与 `tray_host.py`、`payload.py`、`logutil.py`、`wbcredential.py`、`defaults.py` 及 `plugins/` 目录（四插件各含 `SPEC`）齐全，运行 `host/wb-checkin-host.exe`。日志区出现 `daemon started` → `device token ready len=...` → `startup trigger -> already`（当日已签短路）或 `checkin ... -> 200`（成功链）→ `next run at 次日 00:05:00` 即正常。每次启动先查服务端状态，未签才发签到请求，已签幂等跳过。随后跑激活→补登↔兑换收敛循环。
 3. X 或右键「缩小到托盘」仅隐藏窗口，托盘「还原窗口」唤回；右键菜单＝「开机自启动」（首项）+「还原窗口」/「缩小到托盘」/「退出程序」。Win11 常把新图标收进「隐藏的图标」面板，点任务栏 `^` 展开找带 `WorkBuddy 自动签到` 提示的图标。
 4. 「设置」页可配置签到时间、GUI 流水日志开关、开机自启动、开机后台运行（后两项点「确认保存」生效）：「开机自启动」与托盘菜单同源（读写注册表 Run 项），两处任一改动即时同步；「开机后台运行」仅在开机自启动开启时可勾选，未开启时该框灰显锁定、不可设置；开启后开机自启动时主窗口隐藏、仅托盘后台运行（托盘「还原窗口」可唤回），手动双击启动不受影响仍显示窗口。
 
-**交付契约**：exe 必须与 `tray_host.py`、`payload.py`、`logutil.py`、`wbcredential.py`、`config.json` **同目录**，且同目录须有 `plugins/`（三插件各含 `META`）；缺一即退出码 2 或插件加载告警（无控制台下 print 不可见，诊断经系统弹窗呈现）。程序按 `sys.executable`（冻结态）/ `__file__` 动态推导目录，源码无绝对目录；无需调试端口、桌面快捷方式或自动化任务。
+**交付契约**：exe 必须与 `tray_host.py`、`payload.py`、`logutil.py`、`wbcredential.py`、`defaults.py` **同目录**，且同目录须有 `plugins/`（四插件各含 `SPEC`）；缺一即退出码 2 或插件加载告警（无控制台下 print 不可见，诊断经系统弹窗呈现）。程序按 `sys.executable`（冻结态）/ `__file__` 动态推导目录，源码无绝对目录；无需调试端口、桌面快捷方式或自动化任务。
 
 ### 从源码运行 / 重新打包
 
@@ -146,7 +148,7 @@ v2.4.1 及之前读取本机明文登录态 `workbuddy-desktop.info` 取令牌�
 python host/payload.py
 
 # 仅当改 boot.py 本身、Python 依赖集合或 exe 图标时才需重打包。
-# 入口/必需清单由 config.json 指定：改名或增删外置脚本只改配置。
+# 入口/必需清单内联于 boot.py；改名或增删外置脚本需改 boot.py 内联常量并重打包。
 # host/build.py 一键完成：从入口脚本内嵌 TICON_B64 解码生成临时 ico →
 #   PyInstaller 打包（固化 hidden-import / --icon / --collect-all）→ 清理中间产物。
 # 须用带 PyInstaller 的解释器；目标 exe 正在运行时 fail-closed 提示先退出。
@@ -159,13 +161,12 @@ exe 为构筑产物（`host/*.exe` 已被 `.gitignore` 排除）。漏配 `--hid
 
 ## 配置
 
-配置分三层：**静态默认源** `host/defaults.py`（入库，代码内嵌完整默认值，不可派生）→ **静态种子** `host/config.json`（入库，随源码分发、只读取）→ **运行时覆盖层** `host/state/runtime.json`（不入库，存图灵盾发现缓存与设置页写回的用户设置）。读时按此顺序同名键后者覆盖前者；任一层损坏/缺失自动跳过，**config.json 误删/损坏时仍以默认源完整启动**。默认源与种子的 12 键逐键值一致，改一处须同步另一处；三个运行时派生键（`turing_addon_dir` / `turing_product_version` / `autostart_background`）不入默认源与种子。所有写回一律进 runtime，**绝不修改种子**。种子路径可用 `WB_CHECKIN_CONFIG` 覆盖、覆盖层路径可用 `WB_CHECKIN_RUNTIME` 覆盖（默认由种子所在目录派生 `state/runtime.json`）；图灵扩展目录 `WB_CHECKIN_TURING_ADDON`、密钥缓存 `WB_CHECKIN_KEYCACHE`（默认 `%LOCALAPPDATA%\WorkBuddyCheckin\keycache.json`）亦可覆盖。**引导器例外**：`entry_script` / `required_files` 由冻结的 `boot.py` 读程序同目录 config，缺失时回退其内联引导常量（`tray_host.py` 等），不受 `WB_CHECKIN_CONFIG` 覆盖。
+配置分两层：**静态种子** `host/defaults.py` 的 `DEFAULT_CONFIG`（入库，代码内唯一静态真源、不可派生）→ **运行时覆盖层** `host/state/runtime.json`（不入库，存图灵盾发现缓存与设置页写回的用户设置）。读时以种子起步、runtime 同名键覆盖；runtime 损坏/缺失自动跳过，仍以静态种子完整启动。改静态默认值只改 `DEFAULT_CONFIG` 一处（不再有 config.json 双源同步）；三个运行时派生键（`turing_addon_dir` / `turing_product_version` / `autostart_background`）不入种子。所有写回一律进 runtime，**绝不修改静态种子**。覆盖层路径可用 `WB_CHECKIN_RUNTIME` 覆盖（默认 `host/state/runtime.json`）；图灵扩展目录 `WB_CHECKIN_TURING_ADDON`、密钥缓存 `WB_CHECKIN_KEYCACHE`（默认 `%LOCALAPPDATA%\WorkBuddyCheckin\keycache.json`）亦可覆盖。**引导器职责分离**：`entry_script` / `required_files` 已不作为配置项，入口与必需清单内联于冻结的 `boot.py`（`DEFAULT_ENTRY` / `DEFAULT_REQUIRED`，后者含 4 项），缺文件 fail-closed 退出 2；改引导清单须改 boot.py 并重打包。
 
 | 字段                                                                     | 说明                                                                                              |
 | ---------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| `entry_script`                                                         | 引导器加载的入口脚本名（同目录纯文件名）；缺省 `tray_host.py`。改名只改此项＋实际文件，无需重打包                                        |
-| `required_files`                                                       | 入口之外的必需外置文件清单；缺省 `["payload.py", "wbcredential.py"]`。入口名自动纳入检查；含路径分隔符或 `..` 一律 fail-closed 退出 2 |
-| `renewal_enabled` / `checkin_enabled` / `settle_enabled`               | 插件开关（续期/签到/兑换收敛），缺省 true；`activation_enabled` 同        | `config.json` / `state/runtime.json`      |
+| `DEFAULT_ENTRY` / `DEFAULT_REQUIRED`                                   | 引导器内联入口(`tray_host.py`)与必需清单(4 项)；改此须重打包。缺文件/路径穿越 fail-closed 退出 2（`boot.py`）                       |
+| `renewal_enabled` / `checkin_enabled` / `settle_enabled`               | 插件开关（续期/签到/兑换收敛），缺省 true；`activation_enabled` 同（`defaults.py` / `state/runtime.json`）                         |
 | `api_base`                                                             | 接口根地址                                                                                           |
 | `checkin_paths` / `checkin_status_paths`                               | 签到 POST / 状态预检与复核 POST 路径候选                                                                     |
 | `auth_headers`                                                         | 附加请求头                                                                                           |
@@ -243,8 +244,8 @@ workbuddy-auto-checkin/
 ├── CHANGELOG.md             # 版本变化明细
 ├── .gitignore               # 排除运行态与构筑物
 └── host/                    # 现行执行体（v3.2.0 起纯后台程序）
-    ├── boot.py                # 薄引导器（唯一被冻结的入口，路径动态推导）
-    ├── config.json            # 静态种子：入口与必需清单 / 端点 / 请求头 / 图灵 configure 默认值（入库）
+    ├── boot.py                # 薄引导器（唯一被冻结的入口，入口/必需清单内联）
+    ├── defaults.py            # 静态配置唯一真源 DEFAULT_CONFIG（端点/请求头/开关/图灵 configure 默认值，入库）
     ├── state/
     │   └── runtime.json        # 运行时覆盖层：图灵发现缓存＋设置页写回（首次写自动生成，不入库）
     ├── tray_host.py           # 薄入口：TICON_B64 图标锚 + re-export（外置）
@@ -252,9 +253,10 @@ workbuddy-auto-checkin/
     ├── core/                  # 业务底座包（依赖单向：logging/http→config/plugins→orchestrator→daemon）
     │     ├── logging.py       # 日志/告警/标签/开关
     │     ├── http.py          # HTTP 客户端
-    │     ├── config.py        # 配置/调度时点/路径派生
-    │     ├── plugins.py       # 插件发现/META 校验/偏序拓扑（5 tick/4 插件）
-    │     ├── orchestrator.py  # C″ 编排六段
+    │     ├── config.py        # 配置读取(DEFAULT_CONFIG→runtime 两层)/调度时点/路径派生
+    │     ├── plugin_spec.py   # SPEC 类型化契约 + make_ctx 能力单一源
+    │     ├── plugins.py       # 目录发现/SPEC 校验/偏序拓扑+能力校验 → PLUGIN_GRAPH
+    │     ├── orchestrator.py  # phase 状态机（guard→identity→primary→hooks→settle/normal）
     │     └── daemon.py        # 主调度循环（cfg_wake 即时唤醒）
     ├── gui/                   # GUI 层包（依赖单向：state/win32→settings/logview/search/tray→layout→bootstrap）
     │     ├── state.py         # 共享 _state（stop/cfg_wake 两 Event）
@@ -267,11 +269,11 @@ workbuddy-auto-checkin/
     │     └── bootstrap.py     # GUI 初始化/消息循环/入口
     ├── tests/                 # 模块化标准机检套件（host/tests/test_modularity.py）
     ├── wbcredential.py        # 凭证双通道 + 密钥缓存（外置）
-    ├── plugins/               # 业务插件（各模块 META 自声明，depends_on 偏序拓扑，core.plugins 注入底座加载）
-    │     ├── renewal.py       # META guard/order=10：令牌续期换发+写回信封+失败即弹
-    │     ├── checkin.py       # META primary/order=20/dep=[renewal]：签到链+设备令牌+图灵盾发现
-    │     ├── growth.py        # META normal/order=30/dep=[checkin]：拟真激活+补登↔兑换收敛循环
-    │     └── field_probe.py   # META normal/order=900：存疑字段白名单采样
+    ├── plugins/               # 业务插件（各模块 SPEC 类型化自声明，depends_on 偏序+能力校验，ctx 注入底座）
+    │     ├── renewal.py       # SPEC guard/phase=guard：令牌续期换发+写回信封+失败即弹
+    │     ├── checkin.py       # SPEC primary/dep=[renewal]/hooks：签到链+设备令牌+图灵盾发现
+    │     ├── growth.py        # SPEC normal/dep=[checkin]：拟真激活+补登↔兑换收敛循环
+    │     └── field_probe.py   # SPEC normal/order=900：存疑字段白名单采样
     ├── logutil.py             # 日志单一底座 + 30 自然日裁剪（外置，两写入端共用）
     ├── build.py               # 一键重打包脚本（图标随包，exe 产出本目录）
     └── wb-checkin-host.exe    # gitignored 构筑产物，与外置脚本同目录即交付

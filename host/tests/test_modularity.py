@@ -138,15 +138,19 @@ class TestModularity(unittest.TestCase):
         # 时点无 1 秒漂移（显式传入固定时点，与用户配置无关）
         t = C.next_run_at({"checkin_time": "01:23"})
         self.assertEqual((t.hour, t.minute, t.second, t.microsecond), (1, 23, 0, 0))
-        # 拓扑：5 tick / 4 插件
+        # 拓扑：5 tick / 4 插件（D6：从执行图摊平，PLUGINS 兼容视图已退役）
         P._init()
-        roles = [r for _, _, r, _ in P.PLUGINS]
+        self.assertFalse(hasattr(P, "PLUGINS"), "PLUGINS 兼容视图应退役（D6）")
+        flat = [(fn, sw, node["role"], node["module"])
+                for node in P.PLUGIN_GRAPH for fn, sw in node["ticks"]]
+        roles = [r for _, _, r, _ in flat]
         self.assertEqual(roles, ["guard", "primary", "normal", "normal", "normal"])
         mods = []
-        for _, _, _, m in P.PLUGINS:
+        for _, _, _, m in flat:
             if m not in mods:
                 mods.append(m)
         self.assertEqual(mods, ["renewal.py", "checkin.py", "growth.py", "field_probe.py"])
+        self.assertEqual(len(flat), 5)
         # 钩子来源（D8）：从执行图的 SPEC.hooks + node.hook_fns 取，非全局 getattr 探测
         checkin_node = next(n for n in P.PLUGIN_GRAPH if n["name"] == "checkin")
         self.assertEqual(checkin_node["spec"].hooks["ok"], "verify_checkin")
@@ -388,6 +392,51 @@ class TestModularity(unittest.TestCase):
         self.assertEqual(pys, ["checkin.py", "field_probe.py",
                                "growth.py", "renewal.py"],
                          "plugins/*.py 与 M7 已知插件集合不一致: %s" % pys)
+
+    def test_r12_zero_multi_source(self):
+        """R12（v4.0.0）：零多源防复发——退役符号不得在代码层复活。"""
+        self.assertFalse(os.path.exists(os.path.join(HOST, "config.json")),
+                         "config.json 不得复活")
+        import core.config as C
+        import core.plugins as P
+        import gui.settings as S
+        for sym in ("CONFIG_FILE",):
+            self.assertFalse(hasattr(C, sym), "%s 应退役" % sym)
+        for sym in ("_config_path", "_runtime_path"):
+            self.assertFalse(hasattr(S, sym), "%s 应退役（D2）" % sym)
+        for sym in ("PLUGINS", "_VERIFY_FN", "_RETRY_FN"):
+            self.assertFalse(hasattr(P, sym), "%s 应退役（D6/D8）" % sym)
+        import core.orchestrator as O
+        for sym in ("_GUARD_SWITCH", "_PRIMARY_SWITCH"):
+            self.assertFalse(hasattr(O, sym), "%s 应退役（D7）" % sym)
+        # 四插件不得再用 META
+        for f in sorted(glob.glob(os.path.join(HOST, "plugins", "*.py"))):
+            src = open(f, encoding="utf-8").read()
+            self.assertNotIn("\nMETA =", src, "%s 不得用 META（D4）" % f)
+            self.assertIn("\nSPEC = PluginSpec(", src, "%s 须用 SPEC" % f)
+
+    def test_r13_state_machine_golden(self):
+        """R13（v4.0.0）：phase 状态机行为 golden + 能力校验负向。"""
+        import core.plugins as P
+        import core.orchestrator as O
+        from core.plugin_spec import PluginSpec
+        P._init()
+        # 能力校验负向：requires 无产出
+        bad = PluginSpec(name="bad", role="normal", ticks=("t",),
+                         switches=("s",), requires=frozenset({"NOBODY"}))
+        node = {"name": "bad", "role": "normal", "phase": "normal",
+                "spec": bad, "ticks": [], "module": "bad.py",
+                "order": 1, "depends_on": [], "hook_fns": {}}
+        with self.assertRaises(ValueError):
+            P._topo_order([node])
+        # 状态机收集：phase 序列与 hooks 来源正确
+        phase_ticks, guard_ticks, primary_tick, hooks = O._collect(P.PLUGIN_GRAPH)
+        self.assertEqual([p for p in O._PHASE_ORDER],
+                         ["guard", "identity", "primary", "settle", "normal"])
+        self.assertIsNotNone(primary_tick)
+        self.assertEqual(hooks["token_invalid"][1], "builtin")
+        self.assertEqual(hooks["ok"][0], "verify_checkin")
+        self.assertEqual(hooks["error"][0], "_retry_network")
 
 
 if __name__ == "__main__":

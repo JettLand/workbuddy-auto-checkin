@@ -11,7 +11,6 @@ from .plugin_spec import (PluginSpec, effective_phase, make_ctx,
 
 _BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PLUGIN_GRAPH = []   # 有序执行图（node 含 spec/ticks/phase），状态机唯一消费源
-PLUGINS = []        # 由 PLUGIN_GRAPH 摊平的兼容视图（B5 清零）
 
 def _plugin_injected():
     """插件底座符号：唯一来源 make_ctx()，解包出符号名注入 runpy。
@@ -127,26 +126,20 @@ def _load_plugins():
     plugins_dir = os.path.join(_BASE, "plugins")
     if not os.path.isdir(plugins_dir):
         log("plugins dir missing: %s" % plugins_dir)
-        return [], []
+        return []
     if plugins_dir not in sys.path:
         sys.path.insert(0, plugins_dir)
     try:
         nodes = _discover_plugins(plugins_dir, _plugin_injected())
-        ordered = _topo_order(nodes)
+        return _topo_order(nodes)
     except ValueError as e:
         _plugin_config_alert(e)
-        return [], []
-    flat = []
-    for node in ordered:
-        for fn, sw in node["ticks"]:
-            flat.append((fn, sw, node["role"], node["module"]))
-    return ordered, flat
+        return []
 
-__all__ = ["PLUGIN_GRAPH", "PLUGINS", "_plugin_injected",
-           "_discover_plugins", "_topo_order", "_load_plugins",
-           "BUILTIN_CAPABILITIES"]
+__all__ = ["PLUGIN_GRAPH", "_plugin_injected", "_discover_plugins",
+           "_topo_order", "_load_plugins", "BUILTIN_CAPABILITIES"]
 
 def _init():
-    global PLUGINS, PLUGIN_GRAPH
-    PLUGIN_GRAPH, PLUGINS = _load_plugins()
-    return PLUGINS
+    global PLUGIN_GRAPH
+    PLUGIN_GRAPH = _load_plugins()
+    return PLUGIN_GRAPH

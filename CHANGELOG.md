@@ -4,6 +4,17 @@
 
 ---
 
+## v4.0.0（2026-12-15）
+
+**架构彻底重构：基建单一真相源 + 业务真插件化（方向一+二+三）+ 删除 config.json**
+
+- **诉求**：阁主裁定顶层设计「基建模块化、业务插件化」，允许从零重写；追加「不再出现多源、范式分裂」与「彻底去掉 config.json，将代码收敛回脚本，不在乎重打包成本」。按施工计划书 v3（五批次 B1–B5 + worktree 隔离）执行。
+- **基建单一源（B1）**：删除 `host/config.json`，`defaults.DEFAULT_CONFIG` 成为唯一静态配置种子；`core.config._read_cfg` 由「DEFAULT→config.json→runtime」三层塌缩为「DEFAULT→runtime」两层，`RUNTIME_FILE` 改由 `BASE` 派生，`WB_CHECKIN_CONFIG` 退役。`gui.settings` 的配置读取/写盘委托 core（保留 `_read_cfg` 符号供 re-export），删除 GUI 重复路径函数与 layout/bootstrap 的孤儿导入。`boot.py` 入口/必需清单内联（必需清单由 2 项补为 4 项）、去 config 读取；`build.py` 图标源改内联入口。红线 5 配置逐键相等 PASS。
+- **业务真插件化（B2–B4）**：① 新增 `core/plugin_spec.py` 的 `PluginSpec` dataclass（11 字段强校验，拼错字段 fail-fast）+ `make_ctx()` 能力单一源；四插件 `META`→`SPEC`（含 phase/provides/requires/hooks），函数体逐字不动（守红线 3，190+ 处符号调用零改）。② `_topo_order` 增能力可满足校验（requires ⊆ 已产出∪内置 cfg/identity/ctx），产出 `PLUGIN_GRAPH` 有序执行图，`PLUGINS` 兼容视图 B5 清零。③ `orchestrator._run` 五阶段写死→phase 状态机（guard→identity→primary→[401 force]→hooks→settle/normal），switch/钩子从 SPEC 取，`_GUARD_SWITCH`/`_PRIMARY_SWITCH`/`_VERIFY_FN`/`_RETRY_FN` 全局退役，`_RENEW_FAILED_ALERTED` 去重状态唯一归编排层。
+- **验证**：17 项机检守恒全绿；行为 golden 两场景（成功链 guard→identity→primary→verify→growth；401 链 guard→identity→primary→guard(force)）调用序列改前改后逐项相等；方向一加法验证（临时 settle 插件零改编排器即执行、相位顺序正确）；负向验证——config.json 复活/SPEC 拼错字段/requires 无产出/依赖环/未知依赖均转红或 fail-fast；注入符号集与改前逐项相等（函数体零改证据）。B1–B5 逐批 worktree 隔离、逐批机检+负向验证。
+- **边界**：分享版 `checkin-secure-build/` 冻结未动；源码侧 exe 因 boot.py/build.py 变更须重打包；推送由阁主手动，未推送。
+- **版本**：v3.24.9 → v4.0.0（架构级破坏性变更，S4）。
+
 ## v3.24.9（2026-12-15）
 
 **补齐拆分后启动前置清单双源 + 两条机检断言（消除交付检查盲区与星号常量盲区）**
