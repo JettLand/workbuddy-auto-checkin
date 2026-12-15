@@ -12,6 +12,7 @@ DEFAULT_CONFIG = {
         "payload.py",
         "wbcredential.py",
         "logutil.py",
+        "defaults.py",
     ],
     "api_base": "https://copilot.tencent.com/v2",
     "turing_channel_id": 109144,
