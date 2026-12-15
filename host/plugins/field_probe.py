@@ -25,7 +25,6 @@ import logutil
 import wbcredential
 
 _LOG = "field_probe"
-_LAST_SAMPLE_AT = None            # 模块级：runpy 加载一次，状态留本模块 globals
 _SAMPLE_MIN_SECONDS = 6 * 3600    # 两次采样最小间隔
 _REDACT_KEYS = ("token", "refresh", "secret", "password", "uin", "phone", "email")
 _KNOWN_KEYS = {}                  # name -> set(叶子键路径)；首采建基线，后续只报新增
@@ -159,12 +158,31 @@ def _snap(name, code, text):
     logutil.append(_LOG, "%s %s" % (name, json.dumps(_safe(picked), ensure_ascii=False)))
 
 
+def _read_last_sample():
+    """从 field_probe.log 最后一条 sample begin 行取上次采样时间（跨进程）。
+
+    sample begin 行自带 ISO 时间戳，即采样时刻的唯一记录，无需另设状态文件。
+    日志缺失/损坏/无该行 → 返回 None 等价首采，不阻断（同 _load_baselines 风格）。
+    """
+    try:
+        last = None
+        with open(logutil.log_path(_LOG), "r", encoding="utf-8") as f:
+            for line in f:
+                if "=== sample begin " not in line:
+                    continue
+                # 行格式：`YYYY-MM-DD HH:MM:SS === sample begin <ISO> ===`
+                iso = line.split("=== sample begin ", 1)[1].split(" ===", 1)[0]
+                last = datetime.datetime.fromisoformat(iso.strip())
+        return last
+    except (OSError, ValueError):
+        return None
+
+
 def _field_probe_tick(cfg):
-    """间隔≥6 小时：只读采 streak / heatmap / 两个签到状态端点。"""
-    global _LAST_SAMPLE_AT
+    """间隔≥6 小时（跨进程）：只读采 streak / heatmap / 两个签到状态端点。"""
     now = datetime.datetime.now()
-    if _LAST_SAMPLE_AT is not None and (
-            now - _LAST_SAMPLE_AT).total_seconds() < _SAMPLE_MIN_SECONDS:
+    last = _read_last_sample()
+    if last is not None and (now - last).total_seconds() < _SAMPLE_MIN_SECONDS:
         return
     try:
         identity = wbcredential.get_identity()
@@ -174,7 +192,7 @@ def _field_probe_tick(cfg):
     token, uid, domain = identity
     base = cfg["api_base"].rstrip("/")
     headers = cfg.get("auth_headers")
-    _LAST_SAMPLE_AT = now
+    # sample begin 行自带 ISO 时间戳，既是日志也是上次采样时间的唯一记录
     logutil.append(_LOG, "=== sample begin %s ===" % now.isoformat(timespec="seconds"))
     code, text = get(base + "/activity/growth/streak", token, uid, domain, headers)
     _snap("streak", code, text)

@@ -6,8 +6,7 @@ import runpy
 import sys
 
 from .logging import log, _alert
-from .plugin_spec import (PluginSpec, effective_phase, make_ctx,
-                          RETRY_MAX)
+from .plugin_spec import PluginSpec, effective_phase, make_ctx
 
 _BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PLUGIN_GRAPH = []   # 有序执行图（node 含 spec/ticks/phase），状态机唯一消费源
