@@ -1,0 +1,72 @@
+# 分享版构筑工程（v4.0.0 · 直取源码真源）
+
+构筑器 `build.py` 入库于源码库 `share-build/`，构筑产物落平级 `checkin-secure-build/`（不入源码库）。所有输入从源码真源 `workbuddy-auto-checkin/host/` 按精确白名单拉取，产物不反向污染主仓。
+
+## 一、它能解决什么、不能解决什么
+
+**能**：把明文 `.py` 编成原生 exe，让别人无法直接读到源码（防顺手反编译）。
+
+**不能**（务必先接受这三点再用）：
+- **不防篡改/二次分发**：二进制发出去无法阻止复制。这需要代码签名 + 在线授权，与本工程无关。
+- **不防抓包学协议**：端点、body、令牌在运行时流量/进程里可见，与本工程无关。
+- **非绝对防逆向**：内存 dump、动态调试仍可还原逻辑；Nuitka 只是抬高门槛。
+
+## 二、为什么要"静态化改造"（核心）
+
+主仓 v4.0.0 是 `boot → tray_host → payload → plugins` 的动态加载链（runpy），且 `core/`、`gui/` 包化。Nuitka 是静态编译器，看不到 runpy 动态路径，也看不到插件目录扫描——直接编译会导致 exe 内插件全空（签到链不执行）、缺包。`build.py patch` 阶段做四件事（**业务判据零改动**，只换加载方式与路径基准）：
+
+1. 新建 `secure_boot.py` 静态 `import tray_host` 替代 boot 的 runpy 与外置文件校验；入口先把 `.work/` 根加入 `sys.path` 使 `core`/`gui`/`plugins` 包可被定位。
+2. `gui/bootstrap._payload` 的 runpy → 静态 `import payload` + 托盘三符号（`_tray_notify`/`_tray_balloon`/`_cfg_wake`）属性注入；符号先在 payload globals 就位，其顶层转发循环再送往 core 消费模块（等价 runpy 的 `init_globals` 语义）。
+3. `core/plugins._discover_plugins` 的 runpy → 顶层静态 `import plugins.renewal/checkin/growth`（3 插件，**排除 field_probe 临时诊断插件**）+ 逐模块 `setattr` 注入 13 底座符号 + `vars(mod)` 取 ns；保留 `SPEC` typed 校验、重名检查、`depends_on` 拓扑、能力校验、hook 解析逐字不变。
+4. 路径基准：`core/config`、`core/plugins`、`logutil`、`payload`、`gui/win32` 五处的 `__file__`/`sys.executable` 改为 `WB_SECURE_BASE or sys.argv[0]` 目录（onefile 下 `sys.executable` 是临时解压目录、`sys.argv[0]` 才是原 exe）。`config.json` 已删除，静态种子在 `defaults.DEFAULT_CONFIG`（代码内），运行时设置落 `state/runtime.json`。
+
+**精确编译白名单**（`PY_FILES`，共 25 文件）：顶层 5（`tray_host/payload/logutil/wbcredential/defaults`）+ `core/` 8（含非空 `__init__.py`）+ `gui/` 9（含非空 `__init__.py`）+ `plugins/` 3（`renewal/checkin/growth`）。**排除**：`boot.py`（secure_boot 替代）、`build.py`（开发期构筑器）、`plugins/field_probe.py`（临时诊断）、`tests/`、`logs/`、`state/`、`*.exe`（仅图标源）。
+
+## 三、目录结构与数据流向
+
+```
+workbuddy-auto-checkin/           源码库（git）
+├── host/                         唯一真源（零改动）
+└── share-build/                  构筑器入库目录（本工程）
+    ├── build.py                  编排器（全部自动化）
+    └── BUILD.md                  本文档
+
+checkin-secure-build/             产物目录（平级，不入 git）
+├── manifest.sha256               sync 时生成的真源 SHA256 清单（版本追溯）
+├── .work/                        中间态：真源白名单副本 + 静态化改造（每次 sync 清空）
+├── cython_src/                   可选：人工改写的核心模块 .pyx + setup.py
+├── build/                        Cython 中间产物（.pyd/.so）
+└── dist/                         最终 exe + 首次运行生成的 config/logs/state（分享用）
+```
+
+数据单向：`host/`（真源，只读）→ `share-build/build.py`（编排）→ `checkin-secure-build/.work/`（中间态，可丢）→ `dist/`（产物）。主仓永不反向写入。
+
+## 四、前置依赖
+
+Python 解释器需装 `nuitka`（缺则 `build.py` 打印安装命令、不假装成功）。Cython 可选。C 编译器：实测可用路径为 **Visual Studio Build Tools 2026**（MSVC 14.52 + Windows SDK 10.0.26100），Nuitka 内置 SCons 自动识别；MinGW64 不支持本机 Python 3.13，zig 路径实测缺 SDK 头文件不通。
+
+**踩坑**：Nuitka 的 MSVC 环境缓存若首次在 `reg.exe` 被拦截时写坏（`%LOCALAPPDATA%/Nuitka/Nuitka/Cache/scons-msvc-config/content-14.5.json` 里 SDK 路径为空），后续一直命中坏环境报 `Windows SDK must be installed`；删除该缓存让 Nuitka 重建即可。含 cryptography 触发 `onefile_dll_mode`，中文路径下 `getWindowsShortPathName` 转换 def 文件失败报 `LNK1104`，故输出到 `tempfile.mkdtemp()` 纯 ASCII 目录编译再拷回 `dist/`。
+
+## 五、用法
+
+```
+PY="C:/Users/admin/.workbuddy/binaries/python/envs/default/Scripts/python.exe"
+"$PY" share-build/build.py           # 一条龙：sync -> patch -> cython -> nuitka -> verify
+"$PY" share-build/build.py sync      # 仅从真源拉取白名单到 .work/（覆盖、幂等）
+"$PY" share-build/build.py patch     # 仅静态化改造（失败即停）
+"$PY" share-build/build.py verify    # 校验产物与无明文泄漏
+```
+
+**每次主仓源码更新后**：直接跑 `build.py`，`sync` 从真源拉最新白名单、`patch` 重新改造，产物自动更新——无需手搓副本。若源码改到 patch 锚点所在行（入口/注入/路径基准），`patch` 会报"锚点异常"并停——此时需同步更新 `build.py` 的 `PATCH_RULES`（唯一需人工介入的情况，属结构性变更，理应复核）。
+
+## 六、验证状态与边界
+
+- 机检 `host/tests/test_share_build.py` 6 项：白名单精确性、排除开发测试脚本、包标记处理、锚点真源命中、无 config 依赖、临时目录跑 sync+patch 验证 runpy 清零；全套 discover 绿。
+- fail-closed：`patch` 11 处锚点全命中、任何缺失/次数不符即停；patch 后扫描参与编译模块无 `runpy.run_path` 残留。
+- 源码态结构探针：stub 替换凭证依赖后 import patch 后 `core.plugins`，确认 `PLUGIN_GRAPH` 产出 3 插件 / 4 tick、拓扑正确、13 底座符号注入（含 `RETRY_MAX`）——证明静态化非空壳。
+- 编译：`verify PASS` 后 exe 落 `dist/wb-checkin-bate.exe`（PE 头 `4d5a`）；隔离冒烟（空凭证 + `api_base` 不可达 + `WB_SECURE_BASE` 隔离）确认 `daemon.log` 出现 `daemon started` → 守卫链 → `next run at`，无真实签到/续期请求。
+- **仍未验证的边界**：反编译抵抗度、跨机搬迁（换机器后凭证发现路径）——需与目标环境实测。
+
+## 七、与"免重打包热更新"架构的取舍
+
+主仓自用走外置 `.py` + runpy（改脚本免重打包）；分享版选"保护优先"——全量静态编译，每次源码变更都要重跑 `build.py`。这是二选一。
