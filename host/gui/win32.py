@@ -14,6 +14,7 @@ C = ctypes.WinDLL("comctl32", use_last_error=True)
 LRESULT = ctypes.c_ssize_t
 WNDPROC = ctypes.WINFUNCTYPE(LRESULT, w.HWND, w.UINT, w.WPARAM, w.LPARAM)
 
+from .state import _state  # noqa: F401  _single_instance 消费共享状态
 U.SendMessageW.restype = LRESULT
 U.SendMessageW.argtypes = [w.HWND, w.UINT, w.WPARAM, w.LPARAM]
 U.GetDC.restype = w.HDC

@@ -2,7 +2,7 @@
 
 > WorkBuddy 每日积分签到（仅 Windows）：自 v3.0.0 起由独立后台常驻程序执行，不依赖客户端运行、内置签到或自动化任务。
 
-- 版本：**v3.24.6**
+- 版本：**v3.24.7**
 - 许可：**MIT**
 - 平台：Windows 10 / 11
 
@@ -13,7 +13,7 @@
 | 项   | 值                                                                                                                                                 |
 | --- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 交付  | `host/` 单目录：exe + 外置 `.py`（`tray_host` / `payload` / `logutil` / `wbcredential`）+ `config.json` + `plugins/` 插件目录（签到/续期/活跃度）；可整体搬迁（含空格与非 ASCII 目录）          |
-| 入口链 | `wb-checkin-host.exe`（只冻结 `boot.py`）→ `config.entry_script`（默认 `tray_host.py`）→ `runpy` 加载 `payload.py` → `_load_plugins()` 扫 `plugins/*.py` 读各模块 `META` 自声明、`depends_on` 偏序拓扑定序后注入底座加载三插件；C″ 编排＝续签 guard 前置 → 签到 primary → 401 force 重跑 → 活跃度 tick |
+| 入口链 | `wb-checkin-host.exe`（只冻结 `boot.py`）→ `config.entry_script`（默认 `tray_host.py` 薄入口）→ `gui.bootstrap.main` 起 GUI 与托盘线程 → `runpy` 加载 `payload.py` 薄入口 → 转发 GUI 注入符号、显式触发 `core.plugins` 加载 → `_discover_plugins()` 扫 `plugins/*.py` 读 `META` 自声明、`depends_on` 偏序拓扑后注入底座加载四插件（5 tick）；`core.orchestrator` C″ 编排＝续签 guard 前置 → 签到 primary → 401 force 重跑 → 活跃度 tick |
 | 时点  | 签到 `checkin_time`=00:05（设置页「确认保存」可改，保存即时生效；变更只重排下次运行、不立即签到，并记一条留痕）；激活→补登↔兑换收敛循环＝每次启动与到点各跑一轮（同一流程）
 | 真相源 | 配置＝`host/config.json` 静态种子＋`host/state/runtime.json` 运行时覆盖（后者优先，不入库）；凭证＝本机 DPAPI 缓存＋客户端内存；签到状态＝`checkin-activity-status`；端点＝客户端 `app.asar` |
 | 权限  | AI 可 commit；**推送由阁主手动**                                                                                                                           |
@@ -88,17 +88,33 @@ v2.4.1 及之前读取本机明文登录态 `workbuddy-desktop.info` 取令牌�
   │     └─ 读 BASE/config.json → runpy.run_path(BASE/entry_script)
   │        （缺字段回退默认，非法值 fail-closed 弹窗退出 2）
   │
-  ├─ tray_host.py  界面壳＋托盘（外置，可热替换）
-  │     └─ runpy 加载 payload.py；import logutil 前先 sys.path.insert
+  ├─ tray_host.py  薄入口（保留 TICON_B64 图标锚 + re-export + 委托 gui.bootstrap.main）
+  │     └─ 原 62 函数已拆入 gui/ 包；import 前先 sys.path.insert
+  │
+  ├─ gui/  GUI 层包（依赖单向无环：state/win32 → settings/logview/search/tray → layout → bootstrap）
+  │     ├─ state.py        共享 _state（含 stop/cfg_wake 两 Event）
+  │     ├─ win32.py        WinDLL/常量/结构体/底层 helper
+  │     ├─ settings.py     配置读写/设置页/自启动/提示气泡
+  │     ├─ logview.py      日志查看器（只读双 EDIT）
+  │     ├─ search.py       查找浮层/未命中气泡
+  │     ├─ tray.py         托盘/菜单/通知（含 _proc 窗口过程）
+  │     ├─ layout.py       主窗口布局/消息分发（含 _main_proc）
+  │     └─ bootstrap.py    GUI 初始化/消息循环/入口，拉起 payload 线程
   │
   ├─ wbcredential.py  凭证双通道
   │     主路 DPAPI 缓存（keyId 校验，客户端关闭也能用）→ 未命中扫内存取 atRestSecretKey
   │         └─ AES-256-GCM 自解 $wbEncrypted → token/uid/domain
   │     降级（仅协议漂移）扫内存提明文 JWT（exp 最大且未过期，不落盘）
   │
-  ├─ payload.py  底座＋配置＋调度＋插件加载＋C″ 编排
-  │     底座（log/get/post/_alert/配置写回）经 runpy init_globals 注入全部插件
-  │     C″：renewal guard 前置 → checkin primary → 401 force 重跑 → growth tick
+  ├─ payload.py  薄入口（re-export + 转发 GUI 注入符号 + 显式触发插件加载 + 委托 core.daemon.main）
+  │
+  ├─ core/  业务底座包（依赖单向无环：logging/http → config/plugins → orchestrator → daemon）
+  │     ├─ logging.py      日志/告警/标签推断/开关
+  │     ├─ http.py         HTTP 客户端（post/get/post_stream）
+  │     ├─ config.py       配置读写/调度时点/路径派生
+  │     ├─ plugins.py      插件目录发现/META 校验/偏序拓扑（5 tick / 4 插件）
+  │     ├─ orchestrator.py C″ 编排：renewal guard → checkin primary → 401 force → growth tick
+  │     └─ daemon.py       主调度循环（cfg_wake 即时唤醒，只重排不签到）
   │
   ├─ plugins/  业务插件目录（各模块 META 自声明，depends_on 偏序拓扑定序）
   │     ├─ renewal.py  META(guard,order=10)：剩余<27 天或 401 force → 换发 → 写回信封 → 失败即弹
@@ -231,13 +247,31 @@ workbuddy-auto-checkin/
     ├── config.json            # 静态种子：入口与必需清单 / 端点 / 请求头 / 图灵 configure 默认值（入库）
     ├── state/
     │   └── runtime.json        # 运行时覆盖层：图灵发现缓存＋设置页写回（首次写自动生成，不入库）
-    ├── tray_host.py           # GUI 主窗口壳 + 托盘 + 告警/成功通知（外置）
+    ├── tray_host.py           # 薄入口：TICON_B64 图标锚 + re-export（外置）
+    ├── payload.py             # 薄入口：转发注入 + re-export + 委托 core.daemon（外置）
+    ├── core/                  # 业务底座包（依赖单向：logging/http→config/plugins→orchestrator→daemon）
+    │     ├── logging.py       # 日志/告警/标签/开关
+    │     ├── http.py          # HTTP 客户端
+    │     ├── config.py        # 配置/调度时点/路径派生
+    │     ├── plugins.py       # 插件发现/META 校验/偏序拓扑（5 tick/4 插件）
+    │     ├── orchestrator.py  # C″ 编排六段
+    │     └── daemon.py        # 主调度循环（cfg_wake 即时唤醒）
+    ├── gui/                   # GUI 层包（依赖单向：state/win32→settings/logview/search/tray→layout→bootstrap）
+    │     ├── state.py         # 共享 _state（stop/cfg_wake 两 Event）
+    │     ├── win32.py         # WinDLL/常量/结构体/底层 helper
+    │     ├── settings.py      # 配置读写/设置页/自启动/提示气泡
+    │     ├── logview.py       # 日志查看器（只读双 EDIT）
+    │     ├── search.py        # 查找浮层/未命中气泡
+    │     ├── tray.py          # 托盘/菜单/通知（_proc 窗口过程）
+    │     ├── layout.py        # 主窗口布局/消息分发（_main_proc）
+    │     └── bootstrap.py     # GUI 初始化/消息循环/入口
+    ├── tests/                 # 模块化标准机检套件（host/tests/test_modularity.py）
     ├── wbcredential.py        # 凭证双通道 + 密钥缓存（外置）
-    ├── payload.py             # 签到业务 + 设备令牌 + 缺卡复核 + 调度编排（外置）
-    ├── plugins/               # 业务插件（各模块 META 自声明，depends_on 偏序拓扑，payload 注入底座加载）
+    ├── plugins/               # 业务插件（各模块 META 自声明，depends_on 偏序拓扑，core.plugins 注入底座加载）
     │     ├── renewal.py       # META guard/order=10：令牌续期换发+写回信封+失败即弹
     │     ├── checkin.py       # META primary/order=20/dep=[renewal]：签到链+设备令牌+图灵盾发现
-    │     └── growth.py        # META normal/order=30/dep=[checkin]：拟真激活+补登↔兑换收敛循环
+    │     ├── growth.py        # META normal/order=30/dep=[checkin]：拟真激活+补登↔兑换收敛循环
+    │     └── field_probe.py   # META normal/order=900：存疑字段白名单采样
     ├── logutil.py             # 日志单一底座 + 30 自然日裁剪（外置，两写入端共用）
     ├── build.py               # 一键重打包脚本（图标随包，exe 产出本目录）
     └── wb-checkin-host.exe    # gitignored 构筑产物，与外置脚本同目录即交付

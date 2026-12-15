@@ -4,6 +4,16 @@
 
 ---
 
+## v3.24.7（2026-12-15）
+
+**模块化重构：两个单体拆为 core/ 与 gui/ 包，按行业模块化标准验收**
+
+- **诉求**：阁主指出上次重构只提插件化、漏提模块化；要求新一轮模块化改造，以严格符合行业模块化标准作验收，分享版本次不动，优先改进代码与目录结构以便持续迭代。
+- **取证**：`tray_host.py` 1680 行 62 顶层函数、`payload.py` 524 行 22 顶层函数为两处「分区良好的单体」；分享版 `build.py` 的 `PY_FILES`/11 条 `PATCH_RULES` 锚点依赖主仓旧符号（本次冻结、已知失配后果）。
+- **实现**：`payload.py` 拆为 `core/{logging,http,config,plugins,orchestrator,daemon}.py` 六模块 + 薄入口；`tray_host.py` 拆为 `gui/{state,win32,settings,logview,search,tray,layout,bootstrap}.py` 八模块 + 薄入口（`TICON_B64` 图标锚留原位）；两薄入口保留全部 re-export 与注入契约（插件 13 符号、三符号注入、路径派生逐字不变）。依赖分层无环：core 内部 `logging/http→config/plugins→orchestrator→daemon`、gui 内部 `state/win32→settings/logview/search/tray→layout→bootstrap`，core 不依赖 gui。
+- **验证**：`host/tests/test_modularity.py` 11 项机检全绿（M1 单一职责/M2 规模/M3 显式 `__all__`/M4 依赖无环/M5 扇出/M6 独立导入/M7 行为等价 golden/M8 薄入口 + R1/R2/R5 红线）；5 tick/4 插件拓扑正确；`_state` 身份一致、4 个 `@WNDPROC` 可调用；设置文案与 `cfg_wake` 置位逐字保留；隔离冒烟抓到并修复 `win32._single_instance` 缺 `_state` 导入；daemon 启动链 `daemon started→_run(startup)` 可达。
+- **边界**：patch（行为等价的结构重构，业务判据/配置结构/用户可见行为零改动）；分享版 `checkin-secure-build/` 全目录冻结零改动，其构建链失配为已知后果、恢复列后续独立任务；boot 零改动、主 exe 不重打包；推送由阁主手动。
+
 ## v3.24.6（2026-12-15）
 
 **改签到时间不再误触发签到 + 日志区真正只读**
