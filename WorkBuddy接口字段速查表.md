@@ -169,3 +169,20 @@
 | 服务端隐藏校验 | 单次换发未触发账号态、来源、频率等额外校验；批量或高频调用的行为未测 |
 
 **判据要点**：账号探活端点（`GET /console/accounts`，200 有效／401 失效）只判令牌有效性，不提供换新。令牌有效性两条独立来源：本地 `expiresAt` 为登录时写入的记录，服务端有效性以探活为准。请求层面为普通 HTTP POST，无需抓包、证书安装或特殊通道放行。外部换发会轮换服务端刷新令牌：在客户端进程退出时换发并写回可形成稳定闭环；客户端在线时换发写回实测未中断登录态，但旧刷新令牌已作废，客户端自行续期是否受影响待实证，在线场景建议由客户端自行续期。
+
+## 七、网页端鉴权通道与双域等价（公开资源与只读探测建档）
+
+面向网页端（含成长中心 `profile/growth-center`）与客户端接口体系的对应关系。观测基于公开前端资源、只读请求与已登录会话内的只读验证；令牌与 cookie 值不落盘。
+
+| 项 | 内容 |
+| --- | --- |
+| 成长中心页面 | `https://www.workbuddy.cn/profile/growth-center`，独立前端应用；公开资源含成长任务查询、奖励领取与用量类接口，不含签到写接口 |
+| 签到与状态接口 | `POST /billing/meter/daily-checkin`（签到）、`POST /billing/meter/checkin-activity-status`（今日状态）、`POST /billing/meter/checkin-status`（辅助状态） |
+| 连登与活跃接口 | `/activity/growth/streak`、`/activity/growth/heatmap`、`/activity/growth/redeem` 等，网页端与客户端共用 |
+| 双域等价 | `www.workbuddy.cn` 与 `copilot.tencent.com` 对同一签到状态请求返回一致：今日已签、当日积分、连续签到天数相同；连登状态接口在两域均可达 |
+| 鉴权通道 | 两条并行：客户端签到用 `Authorization: Bearer <访问令牌>` 另附 `X-User-Id`、`X-Domain`；网页端同源请求靠登录会话 cookie（`session`／`session_2`）自动携带，不带 Authorization 头。两条通道对同一状态接口均可鉴权通过 |
+| 会话 cookie | 键名 `session`／`session_2`，Chrome/Edge 以应用绑定加密（v20）存储，浏览器进程外不可解密；浏览器同源请求自动携带。未登录访问受保护路径返回 401 `invalid_token`／`session expired or invalid` 并清空 cookie；账号路径未登录返回 302 跳转身份提供方授权端点（`client_id=console`） |
+| cookie 鉴权实测 | 已登录网页端内，仅带会话 cookie、不带 Bearer 头，`POST /billing/meter/checkin-activity-status` 返回 200 `code=0` 及真实今日状态；cookie 单独即可完成该接口鉴权。签到写接口 `daily-checkin` 与状态接口同鉴权体系，未单独验证其 cookie 鉴权 |
+| 接口路径拼接 | 根地址已含 `/v2`；签到与状态接口在根地址下直接以 `/billing/...`、`/activity/...` 拼接，重复添加 `/v2` 返回 404 |
+
+**判据要点**：网页端成长中心用于查看成长进度与领取奖励，签到动作仍由 `POST /billing/meter/daily-checkin` 完成。鉴权有两条并行通道：桌面客户端用 Bearer 令牌，网页端同源请求用登录会话 cookie；只读验证显示仅带 cookie、不带 Bearer 即可通过状态接口鉴权取回真实状态，两域等价。签到判据以状态接口返回为准。会话 cookie 采用应用绑定加密，浏览器进程外不可解密，无法从磁盘直接读取复用。仅凭页面或 cookie 存在不足以判定额外的签到接口；接口存在性以实际请求的状态码与响应为准。
