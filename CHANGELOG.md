@@ -4,6 +4,16 @@
 
 ---
 
+## v3.24.9（2026-12-15）
+
+**补齐拆分后启动前置清单双源 + 两条机检断言（消除交付检查盲区与星号常量盲区）**
+
+- **诉求**：阁主指令「对拆分后的代码整体做一次健康体检」，体检报告列黄灯 1（启动清单未覆盖拆分后的顶层依赖与子目录）与黄灯 2（`from .win32 import *` 带入的大写常量无机检覆盖）；随后「按施工计划书编制规范出优化方案」，复审后授权执行。
+- **取证**：`defaults.py` 被 `core/config`、`gui/bootstrap/layout/settings` 四处 `from defaults import` 依赖，却不在 `boot.py` 前置检查的 `required_files` 内（缺文件时拖到 import 期才炸）；`config.json` 与 `defaults.py` 是逐键值一致的双源种子（`test_m7_behavior_golden` 强制断言）；6 个 gui 模块经星号导入依赖 158 个大写常量，全在 `win32.__all__`（151 符号）内、当前无缺口，属防回归断言缺失。计划书复审另修正两处：worktree 建法须带 `-b`（main 被占用）、R11 插件判据改静态扫目录（不 import `core.plugins`）。
+- **改动**：`config.json` + `defaults.py` 的 `required_files` 双源同步补入 `defaults.py`；`test_modularity.py` 新增 `R10`（星号导入大写常量须在 `__all__` 且 `hasattr` 可见）、`R11`（清单覆盖 4 个顶层依赖 + core/gui/plugins 分包真源完整），机检 15→17 项，两条均经负向验证（删 `__all__` 常量／删清单项分别转红后恢复）。
+- **验证**：17 项机检全绿；负向验证两条分别转红并恢复；恢复时曾误将 `defaults.py` 双源同步回退（M7 转红），补回后复绿；`boot.py`/`win32.__all__` 零改动（冻结 exe 免重打包）；分享版全目录未动。
+- **边界**：R10 属防回归断言（当前无实际缺口）；`wbcredential.py`/插件历史超规模、bootstrap 规模均不在范围；未推送，由阁主手动。
+
 ## v3.24.8（2026-12-15）
 
 **修复模块化重构遗留的启动链回归 + 单实例重复启动拉起窗口**
