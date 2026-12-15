@@ -1,14 +1,17 @@
 # -*- coding: utf-8 -*-
 """从 tray_host.py 拆分：日志查看器。"""
 
+import ctypes
 import os
 import json
+import logutil
+from .state import _state
 from .win32 import *  # noqa: F401,F403
 from .win32 import (U, S, K, A, G, C, w, LRESULT, WNDPROC, _base,
                     _host_log, _crlf, _safe_decode, _tray_hicon, _ctl_text_w,
                     _center_window, _single_instance)
 
-from .settings import _settings_load  # noqa: F401
+from .settings import _settings_load, _host_dbg  # noqa: F401
 
 def _log_path():
     return logutil.log_path("daemon")

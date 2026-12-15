@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """从 tray_host.py 拆分：查找浮层/未命中气泡。"""
 
+import ctypes
 import os
 from .win32 import *  # noqa: F401,F403
 from .win32 import (U, S, K, A, G, C, w, LRESULT, WNDPROC, _base,
@@ -8,8 +9,11 @@ from .win32 import (U, S, K, A, G, C, w, LRESULT, WNDPROC, _base,
                     _center_window, _single_instance)
 
 from .state import _state
-from .settings import _hint_show  # noqa: F401
+from .settings import _hint_show, _host_dbg  # noqa: F401
 from .logview import _scroll_end, _tab_sel, _visible_edit, _scroll_caret  # noqa: F401
+
+# 由 gui.layout 在定义完成后注入真实重排函数（避免 search↔layout 顶层循环导入）。
+_layout = None
 
 def _find(direction):
     """查找共用实现：direction>0 向下（从选区末尾，末尾回绕开头），

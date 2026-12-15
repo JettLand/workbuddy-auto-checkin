@@ -1,7 +1,13 @@
 # -*- coding: utf-8 -*-
-"""从 tray_host.py 拆分：Win32 类型/常量/底层 helper。"""
+"""从 tray_host.py 拆分：Win32 类型/常量/底层 helper。
+
+图标字节源 TICON_B64 留在薄入口供 build.py 正则提取，由入口在导入本模块后
+注入 __all__ 之外的模块全局；_tray_hicon 读取注入值，缺注入时降级返回 0。
+"""
+import base64
 import ctypes
 import ctypes.wintypes as w
+import logutil
 import os
 import sys
 
@@ -82,14 +88,10 @@ class INITCOMMONCONTROLSEX(ctypes.Structure):
     _fields_ = [("dwSize", w.DWORD), ("dwICC", w.DWORD)]
 
 
-U = ctypes.WinDLL("user32", use_last_error=True)
-S = ctypes.WinDLL("shell32", use_last_error=True)
-K = ctypes.WinDLL("kernel32", use_last_error=True)
-A = ctypes.WinDLL("advapi32", use_last_error=True)
-G = ctypes.WinDLL("gdi32", use_last_error=True)
-C = ctypes.WinDLL("comctl32", use_last_error=True)
-LRESULT = ctypes.c_ssize_t
-WNDPROC = ctypes.WINFUNCTYPE(LRESULT, w.HWND, w.UINT, w.WPARAM, w.LPARAM)
+# 注意：U/S/K/A/G/C/LRESULT/WNDPROC 在文件首部只定义一次（第 13-18 行），
+# 其后的 Win32 函数签名（SendMessageW.argtypes 等）依赖该实例。
+# v3.24.8 教训：拆分时曾在此重复定义一组 U，覆盖实例并清空所有签名，
+# 致 _create_gui 的 TCM_INSERTITEMW 抛 int too long to convert。严禁重建。
 WM_DESTROY = 2
 WM_RBUTTONUP = 0x205
 WM_LBUTTONDBLCLK = 0x203
@@ -129,6 +131,7 @@ EM_SCROLLCARET = 0xB7
 IDC_ARROW = 32512
 SW_HIDE = 0
 SW_SHOW = 5
+SW_RESTORE = 9          # 还原最小化/隐藏窗口并激活显示（拉起已有实例用）
 MF_STRING = 0
 MF_CHECKED = 8
 MF_SEPARATOR = 0x800
@@ -250,6 +253,10 @@ def _safe_decode(b):
     except UnicodeDecodeError:
         return b.decode("utf-8", "replace"), b""
 
+# 图标字节源：真值由薄入口 tray_host.py 导入本模块后注入（常量字面仅存入口，
+# 供 build.py 正则提取）。未注入（如独立 import 本模块）时为空串，降级返回 0。
+TICON_B64 = ""
+
 def _tray_hicon(cx, cy):
     """从内嵌 ICO 字节选最接近目标尺寸的帧创建 HICON；失败返回 0。
 
@@ -324,4 +331,28 @@ def _single_instance():
         return False
     return True
 
-__all__ = ['U', 'S', 'K', 'A', 'G', 'C', 'LRESULT', 'WNDPROC', 'w', 'U', 'S', 'K', 'A', 'G', 'C', 'LRESULT', 'WNDPROC', 'WM_DESTROY', 'WM_RBUTTONUP', 'WM_LBUTTONDBLCLK', 'WM_CONTEXTMENU', 'WM_NULL', 'NIM_ADD', 'NIM_DELETE', 'NIM_MODIFY', 'NIM_SETVERSION', 'NIF_MESSAGE', 'NIF_ICON', 'NIF_TIP', 'NIF_INFO', 'NIF_SHOWTIP', 'NIIF_WARNING', 'MB_ICONWARNING', 'MB_SYSTEMMODAL', 'MB_TOPMOST', 'MB_SETFOREGROUND', 'NOTIFYICON_VERSION_4', 'PM_REMOVE', 'WS_POPUP', 'WS_VISIBLE', 'WS_EX_TOOLWINDOW', 'WS_CHILD', 'WS_OVERLAPPEDWINDOW', 'WS_VSCROLL', 'ES_MULTILINE', 'ES_AUTOVSCROLL', 'ES_READONLY', 'WM_CLOSE', 'WM_SIZE', 'WM_SETFONT', 'WM_TIMER', 'EM_SETSEL', 'EM_SCROLLCARET', 'IDC_ARROW', 'SW_HIDE', 'SW_SHOW', 'MF_STRING', 'MF_CHECKED', 'MF_SEPARATOR', 'TPM_RETURNCMD', 'TPM_RIGHTBUTTON', 'IDI_APPLICATION', 'LR_DEFAULTCOLOR', 'SM_CXSMICON', 'SM_CYSMICON', 'GUI_W', 'GUI_H', 'GUI_TIMER_ID', 'GUI_TIMER_MS', 'GUI_TIMER_FAST_MS', 'POLL_IDLE_TICKS', 'GUI_TAIL_BYTES', 'GUI_FONT_H', 'GUI_FONT_FACE', 'GUI_TAB_FONT_H', 'GUI_TAB_FONT_FACE', 'WM_NOTIFY', 'TCM_GETCURSEL', 'TCM_INSERTITEMW', 'TCM_GETITEMW', 'TCM_ADJUSTRECT', 'TCN_SELCHANGE', 'ICC_TAB_CLASSES', 'WM_GETTEXTLENGTH', 'WM_GETTEXT', 'WM_COMMAND', 'WM_KEYDOWN', 'VK_RETURN', 'VK_ESCAPE', 'GWLP_WNDPROC', 'WS_EX_CLIENTEDGE', 'ES_AUTOHSCROLL', 'BN_CLICKED', 'GUI_BTN_NEXT', 'GUI_BTN_PREV', 'GUI_BTN_CLOSE', 'GUI_EDIT_SEARCH', 'GUI_ACCEL_FIND', 'GUI_EDIT_CHECKIN_TIME', 'GUI_BTN_SAVE', 'GUI_LBL_CHECKIN_TIME', 'GUI_CHK_VERBOSE', 'GUI_CHK_AUTOSTART', 'GUI_CHK_AUTOSTART_BG', 'BS_AUTOCHECKBOX', 'BM_GETCHECK', 'BM_SETCHECK', 'BST_CHECKED', 'FVIRTKEY', 'FCONTROL', 'GUI_SEARCH_BAR_H', 'GUI_BTN_SQ', 'ES_NOHIDESEL', 'GUI_POPUP_PAD_X', 'GUI_POPUP_PAD_Y', 'GUI_HINT_CLASS', 'SWP_NOACTIVATE', 'SW_SHOWNA', 'WS_BORDER', 'SS_CENTER', 'SS_CENTERIMAGE', 'EM_GETSEL', 'EM_REPLACESEL', 'DEFAULT_CHARSET', 'MB_ICONINFORMATION', 'SPI_GETWORKAREA', 'SWP_NOSIZE', 'SWP_NOZORDER', 'ERROR_ALREADY_EXISTS', 'MUTEX_NAME', 'LOG_MARKER', 'CB_MSG', 'APP_MENU', 'WM_TASKBAR_CREATED', '_HOST_VERBOSE', 'RUN_KEY', 'RUN_VALUE', 'HKEY_CURRENT_USER', 'KEY_QUERY_VALUE', 'KEY_SET_VALUE', 'REG_SZ', 'ERROR_FILE_NOT_FOUND', 'WNDCLASSEXW', 'NOTIFYICONDATAW', 'MSG', 'ACCEL', 'NMHDR', 'TCITEMW', 'INITCOMMONCONTROLSEX', '_base', '_host_log', '_crlf', '_safe_decode', '_tray_hicon', '_ctl_text_w', '_center_window', '_single_instance']
+def _activate_existing():
+    """重复启动时把已运行实例的主窗口拉到前台；找到并拉起返回 True。
+
+    按类名 "WBMain"（主窗口注册名）查找顶层窗口，标题作二次校验避免误伤
+    同类名窗口。后台启动时主窗口以隐藏态创建，FindWindowW 仍能取到句柄，
+    ShowWindow(SW_RESTORE) 令其显示并还原，SetForegroundWindow 置前。
+    任一步失败静默返回 False，由调用方降级为纯弹窗提示。
+    """
+    try:
+        U.FindWindowW.restype = w.HWND
+        U.FindWindowW.argtypes = [w.LPCWSTR, w.LPCWSTR]
+        hwnd = U.FindWindowW("WBMain", "WorkBuddy 自动签到")
+        if not hwnd:
+            return False
+        U.ShowWindow.argtypes = [w.HWND, ctypes.c_int]
+        U.SetForegroundWindow.argtypes = [w.HWND]
+        U.ShowWindow(hwnd, SW_RESTORE)
+        U.SetForegroundWindow(hwnd)
+        _host_log("已拉起现有实例窗口 hwnd=%s" % hwnd)
+        return True
+    except Exception as e:
+        _host_log("拉起现有实例窗口失败：%r" % (e,))
+        return False
+
+__all__ = ['U', 'S', 'K', 'A', 'G', 'C', 'LRESULT', 'WNDPROC', 'w', 'WM_DESTROY', 'WM_RBUTTONUP', 'WM_LBUTTONDBLCLK', 'WM_CONTEXTMENU', 'WM_NULL', 'NIM_ADD', 'NIM_DELETE', 'NIM_MODIFY', 'NIM_SETVERSION', 'NIF_MESSAGE', 'NIF_ICON', 'NIF_TIP', 'NIF_INFO', 'NIF_SHOWTIP', 'NIIF_WARNING', 'MB_ICONWARNING', 'MB_SYSTEMMODAL', 'MB_TOPMOST', 'MB_SETFOREGROUND', 'NOTIFYICON_VERSION_4', 'PM_REMOVE', 'WS_POPUP', 'WS_VISIBLE', 'WS_EX_TOOLWINDOW', 'WS_CHILD', 'WS_OVERLAPPEDWINDOW', 'WS_VSCROLL', 'ES_MULTILINE', 'ES_AUTOVSCROLL', 'ES_READONLY', 'WM_CLOSE', 'WM_SIZE', 'WM_SETFONT', 'WM_TIMER', 'EM_SETSEL', 'EM_SCROLLCARET', 'IDC_ARROW', 'SW_HIDE', 'SW_SHOW', 'SW_RESTORE', 'MF_STRING', 'MF_CHECKED', 'MF_SEPARATOR', 'TPM_RETURNCMD', 'TPM_RIGHTBUTTON', 'IDI_APPLICATION', 'LR_DEFAULTCOLOR', 'SM_CXSMICON', 'SM_CYSMICON', 'GUI_W', 'GUI_H', 'GUI_TIMER_ID', 'GUI_TIMER_MS', 'GUI_TIMER_FAST_MS', 'POLL_IDLE_TICKS', 'GUI_TAIL_BYTES', 'GUI_FONT_H', 'GUI_FONT_FACE', 'GUI_TAB_FONT_H', 'GUI_TAB_FONT_FACE', 'WM_NOTIFY', 'TCM_GETCURSEL', 'TCM_INSERTITEMW', 'TCM_GETITEMW', 'TCM_ADJUSTRECT', 'TCN_SELCHANGE', 'ICC_TAB_CLASSES', 'WM_GETTEXTLENGTH', 'WM_GETTEXT', 'WM_COMMAND', 'WM_KEYDOWN', 'VK_RETURN', 'VK_ESCAPE', 'GWLP_WNDPROC', 'WS_EX_CLIENTEDGE', 'ES_AUTOHSCROLL', 'BN_CLICKED', 'GUI_BTN_NEXT', 'GUI_BTN_PREV', 'GUI_BTN_CLOSE', 'GUI_EDIT_SEARCH', 'GUI_ACCEL_FIND', 'GUI_EDIT_CHECKIN_TIME', 'GUI_BTN_SAVE', 'GUI_LBL_CHECKIN_TIME', 'GUI_CHK_VERBOSE', 'GUI_CHK_AUTOSTART', 'GUI_CHK_AUTOSTART_BG', 'BS_AUTOCHECKBOX', 'BM_GETCHECK', 'BM_SETCHECK', 'BST_CHECKED', 'FVIRTKEY', 'FCONTROL', 'GUI_SEARCH_BAR_H', 'GUI_BTN_SQ', 'ES_NOHIDESEL', 'GUI_POPUP_PAD_X', 'GUI_POPUP_PAD_Y', 'GUI_HINT_CLASS', 'SWP_NOACTIVATE', 'SW_SHOWNA', 'WS_BORDER', 'SS_CENTER', 'SS_CENTERIMAGE', 'EM_GETSEL', 'EM_REPLACESEL', 'DEFAULT_CHARSET', 'MB_ICONINFORMATION', 'SPI_GETWORKAREA', 'SWP_NOSIZE', 'SWP_NOZORDER', 'ERROR_ALREADY_EXISTS', 'MUTEX_NAME', 'LOG_MARKER', 'CB_MSG', 'APP_MENU', 'WM_TASKBAR_CREATED', '_HOST_VERBOSE', 'RUN_KEY', 'RUN_VALUE', 'HKEY_CURRENT_USER', 'KEY_QUERY_VALUE', 'KEY_SET_VALUE', 'REG_SZ', 'ERROR_FILE_NOT_FOUND', 'WNDCLASSEXW', 'NOTIFYICONDATAW', 'MSG', 'ACCEL', 'NMHDR', 'TCITEMW', 'INITCOMMONCONTROLSEX', '_base', '_host_log', '_crlf', '_safe_decode', '_tray_hicon', '_ctl_text_w', '_center_window', '_single_instance', '_activate_existing']

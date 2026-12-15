@@ -7,6 +7,7 @@ import glob
 import importlib
 import json
 import os
+import re
 import sys
 import threading
 import unittest
@@ -172,6 +173,133 @@ class TestModularity(unittest.TestCase):
         n = sum(open(_path("gui." + m), encoding="utf-8").read().count("@WNDPROC")
                 for m in GUI_MODULES)
         self.assertEqual(n, 4, "@WNDPROC 总数 %d != 4" % n)
+
+    def test_r6_icon_injection_closure(self):
+        """R6: 图标字节源注入链闭合，防 _tray_hicon 拆分回归 NameError。"""
+        def _src(p):
+            with open(p, encoding="utf-8") as f:
+                return f.read()
+        w32 = _src(_path("gui.win32"))
+        entry = _src(os.path.join(HOST, "tray_host.py"))
+        boot = _src(_path("gui.bootstrap"))
+        # win32 自带 base64 与降级默认值；入口在导入 gui 包后注入真值
+        self.assertIn("import base64", w32)
+        self.assertIn("TICON_B64 = \"\"", w32)
+        self.assertIn("_gui_win32.TICON_B64 = TICON_B64", entry)
+        # 常量字面仍只在入口一处（build.py 正则源）
+        import re
+        self.assertEqual(len(re.findall(r'TICON_B64\s*=\s*\(\s*"([^"]+)"', entry)), 1)
+        # 单实例失败分支：弹窗与拉起都在
+        self.assertIn("_activate_existing()", boot)
+        self.assertIn("MessageBoxW", boot)
+        self.assertIn("def _activate_existing", w32)
+        self.assertIn("SW_RESTORE", w32)
+
+    def test_r7_stdlib_import_selfcontained(self):
+        """R7: gui/core 模块用到的标准库名须本模块显式导入，防拆分回归。
+
+        模块化前各模块同文件共享 import；拆分后 from .win32 import * 只带入
+        win32 的 __all__ 符号（U/w/_base 等），不带标准库模块名。曾致
+        tray._tray_register 用 ctypes、win32._tray_hicon 用 base64 抛 NameError。
+        """
+        stdlib = {"ctypes", "base64", "os", "sys", "time", "json", "re",
+                  "threading", "subprocess", "hashlib", "datetime", "runpy"}
+        for mod in ALL_MODULES:
+            t = _tree(mod)
+            imported = set()
+            for n in ast.walk(t):
+                if isinstance(n, ast.Import):
+                    for a in n.names:
+                        imported.add(a.asname or a.name.split(".")[0])
+                elif isinstance(n, ast.ImportFrom):
+                    for a in n.names:
+                        imported.add(a.asname or a.name)
+            used = {n.id for n in ast.walk(t)
+                    if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)}
+            missing = []
+            for name in sorted(stdlib & used - imported):
+                # 仅当以模块方式使用（name.attr）才算，避免局部变量同名误报
+                is_module_use = any(
+                    isinstance(n, ast.Attribute)
+                    and isinstance(n.value, ast.Name) and n.value.id == name
+                    for n in ast.walk(t))
+                if is_module_use:
+                    missing.append(name)
+            self.assertFalse(missing,
+                             "%s 用了标准库 %s 但未导入" % (mod, missing))
+
+    def test_r8_single_windll_instance(self):
+        """R8: WinDLL 实例只定义一次，防重建覆盖函数签名致 GUI 起不来。"""
+        with open(_path("gui.win32"), encoding="utf-8") as f:
+            w32 = f.read()
+        for dll in ("user32", "shell32", "kernel32", "advapi32", "gdi32", "comctl32"):
+            n = len(re.findall(r'ctypes\.WinDLL\(["\']%s["\']' % dll, w32))
+            self.assertEqual(n, 1, "%s WinDLL %s 定义 %d 次" % (dll, dll, n))
+        # 签名声明须在唯一 U 实例之后（用行号验证顺序）
+        u_line = next(i for i, l in enumerate(w32.splitlines())
+                      if 'ctypes.WinDLL("user32"' in l)
+        sig_line = next(i for i, l in enumerate(w32.splitlines())
+                        if "U.SendMessageW.argtypes" in l)
+        self.assertLess(u_line, sig_line, "SendMessageW 签名须在 U 定义之后")
+
+    def test_r9_cross_module_symbols_visible(self):
+        """R9: 跨模块 _符号引用须在本模块可见（导入或声明注入点）。
+
+        模块化前同文件共享名字；拆分后 _host_dbg/_search_proc/_show_tab/
+        _layout/_state 等曾在消费模块缺失，运行到才抛 NameError。
+        """
+        defs = {}
+        for mod in ALL_MODULES:
+            names = set()
+            for n in _tree(mod).body:
+                if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef,
+                                  ast.ClassDef)):
+                    names.add(n.name)
+                elif isinstance(n, ast.Assign):
+                    for tg in n.targets:
+                        if isinstance(tg, ast.Name):
+                            names.add(tg.id)
+            defs[mod] = names
+        allnames = set().union(*defs.values())
+        for mod in ALL_MODULES:
+            t = _tree(mod)
+            imported = set()
+            for n in ast.walk(t):
+                if isinstance(n, ast.Import):
+                    for a in n.names:
+                        imported.add(a.asname or a.name.split(".")[0])
+                elif isinstance(n, ast.ImportFrom):
+                    for a in n.names:
+                        if a.name != "*":
+                            imported.add(a.asname or a.name)
+                    if any(a.name == "*" for a in n.names) and n.module:
+                        tgt = n.module.split(".")[-1]
+                        full = mod.rsplit(".", 1)[0] + "." + tgt
+                        if full in defs:
+                            imported |= defs[full]
+                        with open(_path(full), encoding="utf-8") as f:
+                            at = ast.parse(f.read())
+                        for x in at.body:
+                            if isinstance(x, ast.Assign) and any(
+                                    isinstance(z, ast.Name) and z.id == "__all__"
+                                    for z in x.targets):
+                                try:
+                                    imported |= set(ast.literal_eval(x.value))
+                                except Exception:
+                                    pass
+            used = {n.id for n in ast.walk(t)
+                    if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)}
+            missing = sorted(n for n in used
+                             if n.startswith("_") and n not in defs[mod]
+                             and n not in imported and n in allnames)
+            self.assertFalse(missing,
+                             "%s 引用跨模块符号 %s 但不可见" % (mod, missing))
+            # 本地顶层 .py 模块（logutil/defaults/wbcredential 等）须显式导入
+            localmods = {"boot", "build", "defaults", "logutil", "payload",
+                         "tray_host", "wbcredential"}
+            miss_mod = sorted((used & localmods) - imported)
+            self.assertFalse(miss_mod,
+                             "%s 使用本地模块 %s 但未导入" % (mod, miss_mod))
 
 
 if __name__ == "__main__":

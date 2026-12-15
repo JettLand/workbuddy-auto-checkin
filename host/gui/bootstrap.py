@@ -15,11 +15,12 @@ from .state import _state
 from .win32 import *  # noqa: F401,F403
 from .win32 import (U, S, K, A, G, C, w, LRESULT, WNDPROC, _base,
                     _host_log, _crlf, _safe_decode, _tray_hicon, _ctl_text_w,
-                    _center_window, _single_instance)
+                    _center_window, _single_instance, _activate_existing)
 
-from .settings import (_read_cfg, _settings_save, _hint_show)  # noqa: F401
+from .settings import (_read_cfg, _settings_save, _hint_show,
+                       _host_dbg)  # noqa: F401
 from .logview import _refresh_log  # noqa: F401
-from .search import _hint_popup_proc  # noqa: F401
+from .search import _hint_popup_proc, _search_proc  # noqa: F401
 from .layout import _main_proc, _layout  # noqa: F401
 from .tray import (_notify, _balloon, _menu, _tray_register, _proc)  # noqa: F401
 
@@ -205,9 +206,10 @@ def _payload():
 
 def main():
     if not _single_instance():
-        _host_log("已有实例运行，退出")
+        _host_log("已有实例运行，拉起其窗口并提示")
+        _activate_existing()  # 弹窗同时把已运行实例的窗口拉到前台
         U.MessageBoxW(None, "WorkBuddy 自动签到已在运行。\n"
-                      "请从系统托盘图标打开窗口。",
+                      "已为你打开窗口，也可从系统托盘图标查看。",
                       "WorkBuddy 自动签到",
                       MB_ICONINFORMATION | MB_SYSTEMMODAL
                       | MB_SETFOREGROUND | MB_TOPMOST)

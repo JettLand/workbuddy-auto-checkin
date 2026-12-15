@@ -23,5 +23,11 @@ from gui.tray import _notify, _balloon, _menu, _tray_register, _proc
 from gui.layout import _main_proc, _layout
 from gui.bootstrap import main
 
+# 图标字节源注入：常量字面只在本入口保留一份（build.py 正则提取用），
+# 导入 gui 包后写入 win32 模块全局，供 gui.win32._tray_hicon 读取。
+# 拆分回归教训（v3.24.8）：函数迁入 gui 包后曾漏此注入，_tray_hicon 抛 NameError。
+import gui.win32 as _gui_win32
+_gui_win32.TICON_B64 = TICON_B64
+
 if __name__ == "__main__":
     main()

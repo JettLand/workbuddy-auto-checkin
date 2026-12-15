@@ -4,6 +4,16 @@
 
 ---
 
+## v3.24.8（2026-12-15）
+
+**修复模块化重构遗留的启动链回归 + 单实例重复启动拉起窗口**
+
+- **诉求**：阁主反馈 exe 启动失败（`TICON_B64 is not defined`，失败现场仍在），并要求单实例不再只弹窗提醒、同时把已启动进程的界面拉起。
+- **取证**：exe（只冻结 `boot.py`）加载外置 `gui/*.py`（v3.24.7 拆分产物）时，启动链上逐个暴露四类拆分回归——① `gui/win32.py::_tray_hicon` 用了留在薄入口的 `TICON_B64` 与未导入的 `base64`；② `win32.py` 内 `U/S/K/A/G/C` 被重复定义一次，覆盖实例并清空 `SendMessageW.argtypes`，致 `_create_gui` 的 `TCM_INSERTITEMW` 抛 `int too long to convert`；③ `_host_dbg`/`_search_proc`/`_show_tab`/`_layout`/`_state` 等跨模块符号在消费模块未导入；④ `logview.py`/`win32.py` 用 `logutil` 未导入。v3.24.7 机检只做静态导入/配置 golden，未真走到 GUI 创建，故全部漏检。
+- **实现**：①薄入口导入 gui 包后把 `TICON_B64` 注入 `gui.win32` 模块全局（常量字面仍只在入口一处、build.py 正则红线不破），`win32.py` 补 `import base64` 并给 `_tray_hicon` 加缺注入降级；②删除 win32.py 重复的 WinDLL 定义组，`U` 只建一次、签名不再被覆盖；③补齐全部跨模块符号导入，`search↔layout` 环用"定义后注入"惯例规避（search 顶层声明 `_layout=None`）；④补 `logutil` 导入。单实例失败分支新增 `_activate_existing()`：`FindWindowW("WBMain","WorkBuddy 自动签到")` 找旧窗口、`ShowWindow(SW_RESTORE)+SetForegroundWindow` 还原置前，保留原弹窗（文案改「已为你打开窗口…」）。
+- **验证**：机检由 11 项增至 **15 项**（新增 R6 图标注入链、R7 标准库导入自足、R8 WinDLL 单实例、R9 跨模块符号可见 + 本地模块导入）全绿；源码态与 exe 隔离冒烟均 `宿主就绪 tray_add=1 v4=1 gui=...`、`daemon started`，无 NameError/异常弹窗；双开验证：首个实例窗口隐藏后，第二个实例日志 `已拉起现有实例窗口 hwnd=...`，`WBMain` 由隐藏恢复可见且提示弹窗同时出现（弹窗+拉起都做）。全程隔离 `LOCALAPPDATA`/不可达 `api_base`，未触碰生产凭证、无真实签到/续期。
+- **边界**：patch（修回归 + 单实例小功能，业务判据/配置结构零改动）；分享版 `checkin-secure-build/` 本次仍冻结零改动；外置脚本改动，主 exe 不重打包；推送由阁主手动。
+
 ## v3.24.7（2026-12-15）
 
 **模块化重构：两个单体拆为 core/ 与 gui/ 包，按行业模块化标准验收**

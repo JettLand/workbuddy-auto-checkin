@@ -2,6 +2,7 @@
 """从 tray_host.py 拆分：GUI 布局/窗口过程/消息循环/入口。"""
 
 import base64
+import ctypes
 import ctypes.wintypes as w
 import os
 import runpy
@@ -16,7 +17,8 @@ from .win32 import (U, S, K, A, G, C, w, LRESULT, WNDPROC, _base,
                     _center_window, _single_instance)
 
 from .settings import (_read_cfg, _settings_save, _autostart_lock_sync,
-                       _hint_show, _hint_expire, _settings_load)  # noqa: F401
+                       _hint_show, _hint_expire, _settings_load,
+                       _host_dbg)  # noqa: F401
 from .logview import (_log_load_full, _refresh_log, _show_tab, _scroll_end,
                       _tab_sel, _visible_edit)  # noqa: F401
 from .search import (_find_next, _find_prev, _search_show, _search_hide,
@@ -144,3 +146,8 @@ def _layout():
                          y0 + row_step * len(checks) + ih + btn_gap, bw, ih, True)
 
 __all__ = ["_main_proc", "_layout"]
+
+# _layout 供 search 内部回调（浮层显隐后重排）；search 不能顶层反向 import
+# layout（会成环），故定义完成后注入其模块全局——与图标字节源注入同一惯例。
+import gui.search as _gui_search
+_gui_search._layout = _layout

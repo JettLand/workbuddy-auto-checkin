@@ -1,8 +1,11 @@
 # -*- coding: utf-8 -*-
 """从 tray_host.py 拆分：配置读写/设置页/自启动/提示气泡。"""
 
+import ctypes
 import json
 import os
+import sys
+import time
 
 from defaults import DEFAULT_CONFIG
 from .state import _state
