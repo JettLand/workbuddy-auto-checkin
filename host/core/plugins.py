@@ -12,7 +12,8 @@ from .plugin_spec import (PluginSpec, effective_phase, make_ctx,
 _BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _VERIFY_FN = None
 _RETRY_FN = None
-PLUGINS = []
+PLUGIN_GRAPH = []   # 有序执行图（node 含 spec/ticks/phase），状态机唯一消费源
+PLUGINS = []        # 由 PLUGIN_GRAPH 摊平的兼容视图（B5 清零）
 
 def _plugin_injected():
     """插件底座符号：唯一来源 make_ctx()，解包出符号名注入 runpy。
@@ -72,8 +73,15 @@ def _discover_plugins(plugins_dir, injected):
         })
     return nodes
 
+BUILTIN_CAPABILITIES = frozenset({"cfg", "identity", "ctx"})
+
+
 def _topo_order(nodes):
-    """depends_on 偏序拓扑（跨 role 边照常连）；order 同层 tie-breaker；环/自依赖/未知依赖 fail-fast。"""
+    """depends_on 偏序拓扑 + 能力可满足校验；环/自依赖/未知依赖/能力缺失 fail-fast。
+
+    按拓扑序累积已产出能力：每个节点的 requires 须 ⊆ 已产出 ∪ 内置能力，
+    否则加载期即报"能力无人产出"，不等运行到 401 才炸（G9）。
+    """
     by_name = {n["name"]: n for n in nodes}
     indeg = {n["name"]: 0 for n in nodes}
     succ = {n["name"]: [] for n in nodes}
@@ -87,11 +95,17 @@ def _topo_order(nodes):
             indeg[nm] += 1
             succ[dep].append(nm)
     ready = [n for n in nodes if indeg[n["name"]] == 0]
-    out = []
+    out, available = [], set(BUILTIN_CAPABILITIES)
     while ready:
         ready.sort(key=lambda n: (n["order"], n["name"]))
         cur = ready.pop(0)
+        req = cur["spec"].requires
+        missing = req - available
+        if missing:
+            raise ValueError("plugin config: %s 需要的能力无人产出: %s"
+                             % (cur["name"], sorted(missing)))
         out.append(cur)
+        available |= set(cur["spec"].provides)
         for nxt in succ[cur["name"]]:
             indeg[nxt] -= 1
             if indeg[nxt] == 0:
@@ -109,7 +123,7 @@ def _plugin_config_alert(err):
         _alert("WorkBuddy 自动签到", "插件配置异常，需人工介入。", "plugin config")
 
 def _load_plugins():
-    """目录自动发现 + META 自声明 + 偏序拓扑 → 产出 PLUGINS。
+    """目录发现 + SPEC 自声明 + 偏序拓扑 + 能力校验 → 产出 PLUGIN_GRAPH。
 
     保留 runpy 两坑纪律：①插件改状态须 fn.__globals__（本加载器只读函数引用，
     状态留在各自插件模块 globals）；②plugins/ 入 sys.path（冻结态须显式）。
@@ -117,7 +131,7 @@ def _load_plugins():
     plugins_dir = os.path.join(_BASE, "plugins")
     if not os.path.isdir(plugins_dir):
         log("plugins dir missing: %s" % plugins_dir)
-        return []
+        return [], []
     if plugins_dir not in sys.path:
         sys.path.insert(0, plugins_dir)
     try:
@@ -125,17 +139,18 @@ def _load_plugins():
         ordered = _topo_order(nodes)
     except ValueError as e:
         _plugin_config_alert(e)
-        return []
-    out = []
+        return [], []
+    flat = []
     for node in ordered:
         for fn, sw in node["ticks"]:
-            out.append((fn, sw, node["role"], node["module"]))
-    return out
+            flat.append((fn, sw, node["role"], node["module"]))
+    return ordered, flat
 
-__all__ = ["PLUGINS", "_VERIFY_FN", "_RETRY_FN", "_plugin_injected",
-           "_discover_plugins", "_topo_order", "_load_plugins"]
+__all__ = ["PLUGIN_GRAPH", "PLUGINS", "_VERIFY_FN", "_RETRY_FN",
+           "_plugin_injected", "_discover_plugins", "_topo_order",
+           "_load_plugins", "BUILTIN_CAPABILITIES"]
 
 def _init():
-    global PLUGINS
-    PLUGINS = _load_plugins()
+    global PLUGINS, PLUGIN_GRAPH
+    PLUGIN_GRAPH, PLUGINS = _load_plugins()
     return PLUGINS

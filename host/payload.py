@@ -15,8 +15,9 @@ from core.http import post, get, post_stream, _resp_data
 from core.config import (BASE, RUNTIME_FILE, SCHEDULE, _read_cfg,
                          _save_config, _parse_hhmm, _schedule_from_cfg,
                          next_run_at, _token_expiry_info)
-from core.plugins import (PLUGINS, _VERIFY_FN, _RETRY_FN, _plugin_injected,
-                          _discover_plugins, _topo_order, _load_plugins)
+from core.plugins import (PLUGINS, PLUGIN_GRAPH, _VERIFY_FN, _RETRY_FN,
+                          _plugin_injected, _discover_plugins, _topo_order,
+                          _load_plugins)
 from core.orchestrator import _run, _renew_failed_alert
 from core.daemon import main
 
