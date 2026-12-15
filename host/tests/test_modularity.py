@@ -147,7 +147,14 @@ class TestModularity(unittest.TestCase):
             if m not in mods:
                 mods.append(m)
         self.assertEqual(mods, ["renewal.py", "checkin.py", "growth.py", "field_probe.py"])
-        self.assertTrue(P._VERIFY_FN and P._RETRY_FN)
+        # 钩子来源（D8）：从执行图的 SPEC.hooks + node.hook_fns 取，非全局 getattr 探测
+        checkin_node = next(n for n in P.PLUGIN_GRAPH if n["name"] == "checkin")
+        self.assertEqual(checkin_node["spec"].hooks["ok"], "verify_checkin")
+        self.assertEqual(checkin_node["spec"].hooks["error"], "_retry_network")
+        self.assertTrue(callable(checkin_node["hook_fns"]["verify_checkin"]))
+        self.assertTrue(callable(checkin_node["hook_fns"]["_retry_network"]))
+        self.assertFalse(hasattr(P, "_VERIFY_FN") and P._VERIFY_FN,
+                         "_VERIFY_FN 全局应退役（D8）")
 
     def test_m8_thin_entry(self):
         """M8: payload.py ≤ 40 行、tray_host.py ≤ 60 行（薄入口含 re-export 清单）。"""

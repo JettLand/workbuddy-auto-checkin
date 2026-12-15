@@ -10,8 +10,6 @@ from .plugin_spec import (PluginSpec, effective_phase, make_ctx,
                           RETRY_MAX)
 
 _BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-_VERIFY_FN = None
-_RETRY_FN = None
 PLUGIN_GRAPH = []   # 有序执行图（node 含 spec/ticks/phase），状态机唯一消费源
 PLUGINS = []        # 由 PLUGIN_GRAPH 摊平的兼容视图（B5 清零）
 
@@ -54,22 +52,20 @@ def _discover_plugins(plugins_dir, injected):
             raise ValueError("plugin config: 节点重名 %s" % spec.name)
         seen.add(spec.name)
         pairs = [(ns[t], spec.switches[i]) for i, t in enumerate(spec.ticks)]
-        # 钩子目标（verify_checkin/_retry_network）由 SPEC.hooks 声明并随 ns 解析；
-        # B2 过渡：仍导出到 globals 供旧编排器消费（B4 状态机改读 PLUGIN_GRAPH）。
+        # 钩子目标由 SPEC.hooks 声明并随 ns 解析；解析结果存 node.hook_fns
+        # 供状态机从 PLUGIN_GRAPH 直接取（单一来源，不再 getattr 全局探测）。
+        hook_fns = {}
         for hook_name in set(spec.hooks.values()):
             if hook_name.startswith("__"):
                 continue  # 编排层内置动作，非插件 callable
             target = ns.get(hook_name)
             if callable(target):
-                if hook_name == "verify_checkin":
-                    globals()["_VERIFY_FN"] = target
-                elif hook_name == "_retry_network":
-                    globals()["_RETRY_FN"] = target
+                hook_fns[hook_name] = target
         nodes.append({
             "name": spec.name, "role": spec.role,
             "phase": effective_phase(spec), "spec": spec,
             "ticks": pairs, "module": fn, "order": spec.order,
-            "depends_on": list(spec.depends_on),
+            "depends_on": list(spec.depends_on), "hook_fns": hook_fns,
         })
     return nodes
 
@@ -146,9 +142,9 @@ def _load_plugins():
             flat.append((fn, sw, node["role"], node["module"]))
     return ordered, flat
 
-__all__ = ["PLUGIN_GRAPH", "PLUGINS", "_VERIFY_FN", "_RETRY_FN",
-           "_plugin_injected", "_discover_plugins", "_topo_order",
-           "_load_plugins", "BUILTIN_CAPABILITIES"]
+__all__ = ["PLUGIN_GRAPH", "PLUGINS", "_plugin_injected",
+           "_discover_plugins", "_topo_order", "_load_plugins",
+           "BUILTIN_CAPABILITIES"]
 
 def _init():
     global PLUGINS, PLUGIN_GRAPH
