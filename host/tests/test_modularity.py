@@ -301,6 +301,77 @@ class TestModularity(unittest.TestCase):
             self.assertFalse(miss_mod,
                              "%s 使用本地模块 %s 但未导入" % (mod, miss_mod))
 
+    def test_r10_star_import_constant_coverage(self):
+        """R10: 星号导入带入的大写常量须在 win32.__all__ 且有定义。
+
+        6 个 gui 模块靠 from .win32 import * 带入 WM_*/SW_*/BN_* 等常量；
+        R7 只查标准库名、R9 只查 _ 前缀符号与本地模块，均不覆盖大写常量。
+        常量改名或漏进 __all__ 时机检不报、运行期才炸，故补静态断言。
+        """
+        w32 = _tree("gui.win32")
+        exported = set()
+        for n in w32.body:
+            if isinstance(n, ast.Assign):
+                for tg in n.targets:
+                    if isinstance(tg, ast.Name) and tg.id == "__all__":
+                        try:
+                            exported |= set(ast.literal_eval(n.value))
+                        except Exception:
+                            pass
+        self.assertTrue(exported, "gui.win32.__all__ 不可静态解析")
+        # hasattr 判据用运行时属性；import gui.win32 无 GUI 副作用（M6 已导入）
+        import gui.win32 as _w32
+        self.assertTrue(all(hasattr(_w32, x) for x in exported),
+                        "gui.win32.__all__ 含未定义符号")
+        for mod in GUI_MODULES:
+            t = _tree("gui." + mod)
+            if not any(isinstance(n, ast.ImportFrom) and n.module == "win32"
+                       and any(a.name == "*" for a in n.names)
+                       for n in ast.walk(t)):
+                continue
+            loads = {n.id for n in ast.walk(t)
+                     if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)}
+            bound = {n.id for n in ast.walk(t)
+                     if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)}
+            bound |= {a.asname or a.name for n in ast.walk(t)
+                      if isinstance(n, (ast.Import, ast.ImportFrom)) for a in n.names}
+            caps = {x for x in loads if x.isupper() and x not in bound}
+            not_exported = sorted(x for x in caps if x not in exported)
+            self.assertFalse(not_exported,
+                             "%s 用大写常量 %s 但不在 win32.__all__" % (mod, not_exported))
+            undefined = sorted(x for x in caps if not hasattr(_w32, x))
+            self.assertFalse(undefined,
+                             "%s 用大写常量 %s 但 win32 无定义" % (mod, undefined))
+
+    def test_r11_required_files_coverage(self):
+        """R11: 启动前置清单须覆盖全部顶层本地依赖 + 三个分包真源完整。
+
+        defaults.py 被 core/config、gui/bootstrap/layout/settings 四处 import，
+        却不在 boot.py 前置检查的 required_files 内，缺文件时拖到 import 期才炸。
+        """
+        req = set(json.load(open(os.path.join(HOST, "config.json"),
+                                 encoding="utf-8-sig"))["required_files"])
+        # 顶层被 from X import 的本地模块（defaults 被 core/config + gui 三处依赖）
+        topdeps = {"payload.py", "wbcredential.py", "logutil.py", "defaults.py"}
+        self.assertTrue(topdeps <= req,
+                        "required_files 漏顶层依赖: %s" % sorted(topdeps - req))
+        # 分包存在且按各自真源列出对应 .py；不 import 任何模块（静态可判定）
+        for pkg, declared in (("core", ["logging", "http", "config", "plugins",
+                                        "orchestrator", "daemon"]),
+                              ("gui", ["state", "win32", "settings", "logview",
+                                       "search", "tray", "layout", "bootstrap"])):
+            d = os.path.join(HOST, pkg)
+            self.assertTrue(os.path.isdir(d), "%s/ 目录缺失" % pkg)
+            for m in declared:
+                self.assertTrue(os.path.isfile(os.path.join(d, m + ".py")),
+                                "%s/%s.py 缺失" % (pkg, m))
+        pdir = os.path.join(HOST, "plugins")
+        self.assertTrue(os.path.isdir(pdir), "plugins/ 目录缺失")
+        pys = sorted(f for f in os.listdir(pdir) if f.endswith(".py"))
+        self.assertEqual(pys, ["checkin.py", "field_probe.py",
+                               "growth.py", "renewal.py"],
+                         "plugins/*.py 与 M7 已知插件集合不一致: %s" % pys)
+
 
 if __name__ == "__main__":
     unittest.main()
