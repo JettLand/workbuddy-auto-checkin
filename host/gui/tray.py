@@ -11,7 +11,7 @@ from .win32 import (U, S, K, A, G, C, w, LRESULT, WNDPROC, _base,
 from .state import _state
 from .settings import (_autostart_enabled, _autostart_set,
                        _autostart_lock_sync, _host_dbg)  # noqa: F401
-from .logview import _show_tab  # noqa: F401
+from .log_view import _show_tab  # noqa: F401
 
 def _bubble(title, text, warn):
     """更新托盘气球字段（NIM_MODIFY + NIF_INFO，只动气球不动图标注册）。"""

@@ -2,7 +2,7 @@
 
 > Windows 下 WorkBuddy 每日积分签到的独立后台常驻程序，不依赖客户端运行、不内置签到、不用自动化任务。
 
-- 版本 **v4.2.0** · 许可 **MIT** · 平台 Windows 10 / 11
+- 版本 **v5.0.0** · 许可 **MIT** · 平台 Windows 10 / 11
 - 接口字段语义、判据与取值见同目录 [`WorkBuddy接口字段速查表.md`](WorkBuddy接口字段速查表.md)，本文不重复。
 
 ---
@@ -14,7 +14,7 @@
 ## 快速开始
 
 1. 确认本机 WorkBuddy 曾正确登录过一次（建立登录态与密钥缓存）。
-2. `host/` 下 exe 与 `tray_host.py`、`payload.py`、`logutil.py`、`wbcredential.py`、`defaults.py` 及 `plugins/` 同目录，运行 `host/wb-checkin-host.exe`。日志出现 `daemon started` → 签到链 → `next run at 次日 00:05:00` 即正常。
+2. `host/` 下 exe 与 `tray_host.py`、`payload.py`、`log_store.py`、`credential_store.py`、`defaults.py` 及 `plugins/` 同目录，运行 `host/wb-checkin-host.exe`。日志出现 `daemon started` → 签到链 → `next run at 次日 00:05:00` 即正常。
 3. X 或托盘「缩小到托盘」仅隐藏窗口；托盘「还原窗口」唤回。Win11 新图标可能收进「隐藏的图标」面板（任务栏 `^` 展开）。
 4. 「设置」页可改签到时间、GUI 流水、开机自启动、开机后台运行（后两项点「确认保存」生效；开机后台运行仅在自启动开启时可勾）；两处自启动开关同源、即时同步。
 
@@ -48,17 +48,22 @@ host/
 ├─ boot.py               薄引导器：runpy 加载内联入口，缺文件退出 2
 ├─ tray_host.py          薄入口 → gui.bootstrap.main（起 GUI 与托盘线程）
 ├─ payload.py            薄入口 → 转发 GUI 注入符号 → core.daemon.main
-├─ wbcredential.py       凭证双通道（DPAPI 自解 + 内存 JWT 降级）
-├─ logutil.py            日志单一底座（追加 + 30 自然日裁剪）
-├─ defaults.py           静态配置种子 DEFAULT_CONFIG
-├─ core/                 业务底座（单向无环：logging/http → config/plugins → orchestrator → daemon）
-│   └─ plugin_spec 类型化 SPEC + make_ctx 能力单一源；plugins 发现/校验/拓扑 → PLUGIN_GRAPH；
-│      orchestrator phase 状态机 guard→probe→identity→primary→[401 force]→hooks→settle/normal
-│      probe=field_probe 采样阶段，先于所有写插件，避免回参被提前改写
-├─ gui/                  GUI 层（单向无环：state/win32 → settings/logview/search/tray → layout → bootstrap）
-├─ plugins/              业务插件（各模块 SPEC 自声明 + depends_on 偏序 + 能力校验）
+├─ credential_store.py   凭据薄入口（re-export credential/ 包，可变全局动态代理）
+├─ log_store.py          日志单一底座（追加 + 30 自然日裁剪）
+├─ defaults.py           静态配置种子 DEFAULT_CONFIG + APP_* 产品标识
+├─ credential/           凭据分层（单向无环 base→crypto→scan→store）
+│   └─ base 常量/ctypes/可变状态 · crypto 加解密 · scan 内存扫描/JWT · store 对外 API
+├─ core/                 业务底座（按功能聚合 + 依赖分层，单向无环）
+│   ├─ log_store 底座 ← logging 日志语义 · notify 告警 · plugin_helpers 插件公共 helper
+│   ├─ config 配置读写/开关 ← schedule 调度时点 · token 令牌到期（均从 defaults 派生）
+│   ├─ plugin_spec 类型化 SPEC + make_ctx 能力单一源；plugins 发现/校验/拓扑 → PLUGIN_GRAPH
+│   ├─ orchestrator phase 状态机 guard→probe→identity→primary→[401 force]→hooks→settle/normal
+│   │  probe=field_probe 采样阶段，先于所有写插件，避免回参被提前改写
+│   └─ http 请求 · daemon 主循环薄委托
+├─ gui/                  GUI 层（单向无环：state/win32 → settings/log_view/search/tray → layout → bootstrap）
+├─ plugins/              业务插件（各模块 SPEC 自声明 + depends_on 偏序 + 能力校验；底座能力由 make_ctx 注入）
 │   └─ renewal(续期) / field_probe(字段采样·probe) / checkin(签到) / growth(激活+补登兑换) / buddy_box(开盲盒)
-├─ tests/                机检：test_modularity.py(22) + test_share_build.py(7) + test_behavior.py(9)
+├─ tests/                机检：test_modularity.py(25) + test_share_build.py(7) + test_behavior.py(11)
 ├─ state/runtime.json    运行时覆盖层（不入库）
 └─ logs/                 daemon.log（业务）/ host.log（GUI），不入库
 share-build/             分享版构筑器（build.py + BUILD.md）

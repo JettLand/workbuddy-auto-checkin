@@ -4,7 +4,7 @@
 由 payload._load_plugins() 经 runpy.run_path(init_globals=...) 加载一次。
 底座符号（log/_alert/get/post/post_stream/_resp_data/_save_config/
 _parse_hhmm/SCHEDULE/_tray_notify/_tray_balloon/RETRY_MAX）
-由 payload 注入；底层模块 wbcredential 直接 import。
+由 payload 注入；底层模块 credential_store 直接 import。
 """
 from core.plugin_spec import PluginSpec
 from defaults import APP_NAME
@@ -32,7 +32,7 @@ import subprocess
 import time
 import winreg
 
-import wbcredential
+import credential_store
 
 
 def _registry_roots():
@@ -340,22 +340,6 @@ def _announce_success(text):
 
 
 
-def _token_expiry_info(cfg):
-    """读取登录令牌到期信息，返回 (到期时刻文本, 剩余天数)；无有效期返回 (None, None)。
-
-    有效期取自登录态明文 expiresAt（毫秒时间戳），非服务端检测——服务端
-    实际是否认可另由 checkin-activity-status 的 401/403 判定。
-    """
-    exp = wbcredential.token_expiry(cfg)
-    if not exp:
-        return None, None
-    remain = (exp / 1000 - time.time()) / 86400
-    deadline = datetime.datetime.fromtimestamp(
-        exp / 1000).strftime("%Y-%m-%d %H:%M:%S")
-    return deadline, remain
-
-
-
 def run_once(cfg, identity):
     """单次签到：cfg 与 identity 由 _run 统一读取一次后注入（#2+#5 收敛）。"""
     token, uid, domain = identity
@@ -365,7 +349,7 @@ def run_once(cfg, identity):
             % (deadline, remain))
     else:
         log("login token expiry: unavailable")
-    log("identity 来源：%s" % wbcredential._LAST_IDENTITY_SOURCE)
+    log("identity 来源：%s" % credential_store._LAST_IDENTITY_SOURCE)
     base = cfg["api_base"].rstrip("/")
     headers = checkin_headers(cfg, device_token(cfg))
     if headers.get("X-Device-Token"):
@@ -443,34 +427,6 @@ def verify_checkin(cfg, identity):
 
 
 
-def _schedule_from_cfg(cfg):
-    """签到时点列表：优先 cfg.checkin_time，非法回落到 SCHEDULE。"""
-    if cfg:
-        parsed = _parse_hhmm(cfg.get("checkin_time"))
-        if parsed:
-            return [parsed]
-    return SCHEDULE
-
-
-
-def next_run_at(cfg=None):
-    """返回下一个签到时点的绝对时刻；避免秒数往返换算造成的 1 秒漂移。
-
-    cfg 传入时读 checkin_time（可配置），否则用 SCHEDULE 默认值。
-    """
-    now = datetime.datetime.now()
-    schedule = _schedule_from_cfg(cfg)
-    for hour, minute in schedule:
-        target = now.replace(hour=hour, minute=minute,
-                             second=0, microsecond=0)
-        if target > now:
-            return target
-    hour, minute = schedule[0]
-    return (now + datetime.timedelta(days=1)).replace(
-        hour=hour, minute=minute, second=0, microsecond=0)
-
-
-
 def _retry_network(cfg):
     """网络类失败（run_once 归为 error）的当日有限重试。
 
@@ -493,7 +449,7 @@ def _retry_network(cfg):
             return None
         time.sleep(wait)
         try:
-            identity = wbcredential.get_identity()
+            identity = credential_store.get_identity()
             result = run_once(cfg, identity)
         except Exception as e:
             log("retry %d ERROR %s: %s" % (attempt, type(e).__name__, e))

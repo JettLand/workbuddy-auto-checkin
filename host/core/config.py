@@ -1,12 +1,9 @@
 # -*- coding: utf-8 -*-
-"""从 payload.py 拆分：配置读取/调度时点/令牌有效期。"""
+"""从 payload.py 拆分：配置读取 / 开关判定（调度簇见 schedule.py，令牌簇见 token.py）。"""
 
-import datetime
 import json
 import os
-import time
 
-import wbcredential
 from defaults import DEFAULT_CONFIG
 from .logging import log
 
@@ -15,7 +12,6 @@ BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # config.json 已删除，RUNTIME_FILE 直接由 BASE 派生，不再依赖种子文件目录。
 RUNTIME_FILE = os.environ.get("WB_CHECKIN_RUNTIME") or os.path.join(
     BASE, "state", "runtime.json")
-SCHEDULE = [(0, 5)]
 
 def _read_cfg():
     """静态种子 DEFAULT_CONFIG → 运行时覆盖层（后者优先）；坏文件降级不抛异常。
@@ -58,56 +54,13 @@ def _save_config(updates, cfg=None):
         log("runtime 写入失败：%s" % e)
         return False
 
-def _token_expiry_info(cfg):
-    """读取登录令牌到期信息，返回 (到期时刻文本, 剩余天数)；无有效期返回 (None, None)。
+def _switch_on(cfg, switch):
+    """插件开关：缺省启用（True），仅显式 False 关闭。"""
+    return cfg.get(switch, True) is not False
 
-    有效期取自登录态明文 expiresAt（毫秒时间戳），非服务端检测——服务端
-    实际是否认可另由 checkin-activity-status 的 401/403 判定。
-    """
-    exp = wbcredential.token_expiry(cfg)
-    if not exp:
-        return None, None
-    remain = (exp / 1000 - time.time()) / 86400
-    deadline = datetime.datetime.fromtimestamp(
-        exp / 1000).strftime("%Y-%m-%d %H:%M:%S")
-    return deadline, remain
-
-def _parse_hhmm(value):
-    """解析 HH:MM（00:00–23:59）；非法返回 None。"""
-    if not isinstance(value, str):
-        return None
-    try:
-        hh, mm = value.split(":")
-        h, m = int(hh), int(mm)
-        if 0 <= h <= 23 and 0 <= m <= 59:
-            return (h, m)
-    except (ValueError, TypeError):
-        pass
-    return None
-
-def _schedule_from_cfg(cfg):
-    """签到时点列表：优先 cfg.checkin_time，非法回落到 SCHEDULE。"""
-    if cfg:
-        parsed = _parse_hhmm(cfg.get("checkin_time"))
-        if parsed:
-            return [parsed]
-    return SCHEDULE
-
-def next_run_at(cfg=None):
-    """返回下一个签到时点的绝对时刻；避免秒数往返换算造成的 1 秒漂移。
-
-    cfg 传入时读 checkin_time（可配置），否则用 SCHEDULE 默认值。
-    """
-    now = datetime.datetime.now()
-    schedule = _schedule_from_cfg(cfg)
-    for hour, minute in schedule:
-        target = now.replace(hour=hour, minute=minute,
-                             second=0, microsecond=0)
-        if target > now:
-            return target
-    hour, minute = schedule[0]
-    return (now + datetime.timedelta(days=1)).replace(
-        hour=hour, minute=minute, second=0, microsecond=0)
+# 调度簇 / 令牌簇已迁出；此处 re-export 保持对外符号契约逐字不变。
+from .schedule import SCHEDULE, _parse_hhmm, _schedule_from_cfg, next_run_at
+from .token import _token_expiry_info
 
 __all__ = ["BASE", "RUNTIME_FILE", "SCHEDULE", "_read_cfg",
            "_save_config", "_parse_hhmm", "_schedule_from_cfg", "next_run_at",

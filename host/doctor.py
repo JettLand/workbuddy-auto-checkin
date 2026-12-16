@@ -28,8 +28,8 @@ def _check_config():
 
 
 def _check_credential():
-    import wbcredential
-    path = wbcredential.AUTH_FILE
+    import credential_store
+    path = credential_store.AUTH_FILE
     if not os.path.exists(path):
         return "WARN", "凭据文件不存在（未登录）：%s" % path
     size = os.path.getsize(path)

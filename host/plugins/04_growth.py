@@ -21,7 +21,7 @@ SPEC = PluginSpec(
 import datetime
 import json
 import os
-import wbcredential
+import credential_store
 
 _MAKEUP_DONE_DATE = None  # 当日已成功补登（跨日归零；是否拦截由 _MAKEUP_DAILY_LIMIT 决定）
 _MAKEUP_LAST_DATE = None  # 补登标记所属日期（用于跨日归零）
@@ -36,38 +36,7 @@ _ACTIVATION_MODEL = "hy4flash"  # 桌面快速问答模型 id（阁主指定 Hy4
 _ACTIVATION_UA = "WorkBuddy/5.12.3 WorkBuddy/5.12.3 CLI/2.165.0"
 _ACTIVATION_PROMPT = "你好，请简短回复一句话。"
 
-# 机会点决策日志：同 (tag, state) 当日只记一条，避免 60s 轮询刷屏。
-_TICK_NOTES = {}
-
-
-def _note(tag, state, detail, by_detail=False):
-    """记一条机会点跳过/等待日志（按天按状态去重，跨日自动失效）。
-
-    by_detail=True 时去重键纳入 detail，使同一 (tag,state) 下不同原因各记
-    一条（如补登 skipped 区分「无需补登」与「卡耗尽」），且仍按天去重不刷屏。
-    """
-    today = datetime.date.today().isoformat()
-    key = (tag, state, detail) if by_detail else (tag, state)
-    if _TICK_NOTES.get(key) == today:
-        return
-    _TICK_NOTES[key] = today
-    log("%s (%s)" % (state, detail), tag=tag)
-
-
-def _new_client_token():
-    """生成标准 UUID4 字符串作兑换幂等 token，不依赖 uuid 模块。
-
-    冻结 exe（引导器模式仅冻结 boot.py）的 hidden-import 集合未含 uuid，
-    import uuid 会令 payload 线程启动即崩（no-console 静默吞异常，表现为
-    当前信息页恒空）。用 os.urandom 就地构造等价 UUID4：version=4、
-    variant=10xx，格式与 uuid.uuid4() 完全一致，服务端幂等语义不变。
-    """
-    b = bytearray(os.urandom(16))
-    b[6] = (b[6] & 0x0F) | 0x40  # version 4
-    b[8] = (b[8] & 0x3F) | 0x80  # RFC 4122 variant (10xxxxxx)
-    h = b.hex()
-    return "%s-%s-%s-%s-%s" % (h[0:8], h[8:12], h[12:16], h[16:20], h[20:32])
-
+note = make_note()  # 插件私有去重实例（工厂由 make_ctx 注入，独立闭包）
 
 def _activity_fetch(cfg, token, uid, domain, paths, timeout=15, full=False):
     """遍历候选路径取 heatmap 数据。
@@ -167,7 +136,7 @@ def _redeem_attempt(identity, cfg):
         if status == "available":
             body = json.dumps({
                 "tier": tier,
-                "client_token": "u-" + _new_client_token(),
+                "client_token": "u-" + new_client_token(),
             }).encode("utf-8")
             rcode, rtext = post(base + "/activity/growth/redeem",
                                 token, uid, domain, headers, body=body)
@@ -314,25 +283,25 @@ def _makeup_tick(cfg):
         _MAKEUP_DONE_DATE = None
         _MAKEUP_LAST_DATE = today
     if _MAKEUP_DAILY_LIMIT and _MAKEUP_DONE_DATE == today:
-        _note("makeup", "skipped", "无需补登", by_detail=True)
+        note("makeup", "skipped", "无需补登", by_detail=True)
         return 0
     try:
-        identity = wbcredential.get_identity()
+        identity = credential_store.get_identity()
     except Exception as e:
         log("makeup identity ERROR %s: %s" % (type(e).__name__, e))
         return 0
     code, sdata = _streak_fetch(cfg, identity)
     if code in (401, 403) or code == 0:
-        _note("makeup", "skipped", "令牌/网络异常", by_detail=True)
+        note("makeup", "skipped", "令牌/网络异常", by_detail=True)
         return 0
     if code != 200 or not isinstance(sdata, dict):
-        _note("makeup", "skipped", "连登状态异常", by_detail=True)
+        note("makeup", "skipped", "连登状态异常", by_detail=True)
         return 0
     token, uid, domain = identity
     paths = cfg["activity_paths"]
     kind, hdata = _activity_fetch(cfg, token, uid, domain, paths, full=True)
     if kind != "ok" or not isinstance(hdata, dict):
-        _note("makeup", "skipped", "活跃日历异常", by_detail=True)
+        note("makeup", "skipped", "活跃日历异常", by_detail=True)
         return 0
     try:
         dates = _makeup_candidates(sdata, hdata)
@@ -340,12 +309,12 @@ def _makeup_tick(cfg):
         log("makeup candidates ERROR %s" % e)
         return 0
     if not dates:
-        _note("makeup", "skipped", "无需补登", by_detail=True)
+        note("makeup", "skipped", "无需补登", by_detail=True)
         return 0
     # v3.20.1：先算断档再查卡——无断档优先报「无需补登」，确有断档但无卡才报「卡耗尽」
     balance = _makeup_balance(sdata)
     if balance <= 0:
-        _note("makeup", "skipped", "卡耗尽", by_detail=True)
+        note("makeup", "skipped", "卡耗尽", by_detail=True)
         return 0
     # v3.17.1：一轮补完当月断档（dates 已按最近优先）；受 balance 递减约束，
     # 余额耗尽即停。单张写不重试：成功/竞争继续下一张，其他失败整段停止。
@@ -353,7 +322,7 @@ def _makeup_tick(cfg):
     headers = cfg.get("auth_headers")
     for d in dates:
         if balance <= 0:
-            _note("makeup", "skipped", "卡耗尽", by_detail=True)
+            note("makeup", "skipped", "卡耗尽", by_detail=True)
             break
         body = json.dumps({"target_date": d}).encode("utf-8")
         rcode, rtext = post(base + "/activity/growth/makeup-cards/use",
@@ -372,7 +341,7 @@ def _makeup_tick(cfg):
             log("makeup POST 200 但 code!=0 target=%s RAW: %s" % (d, rtext))
             break
         if rcode == 400 and "no makeup needed" in (rtext or ""):
-            _note("makeup", "skipped", "无需补登", by_detail=True)
+            note("makeup", "skipped", "无需补登", by_detail=True)
             continue
         log("makeup POST 失败 target=%s code=%s RAW: %s" % (d, rcode, rtext))
         break
@@ -411,14 +380,14 @@ def _activation_do(cfg, identity):
             return True  # 已激活，视为本机会点完成（不写、不重试）
     else:
         # 活跃度接口不可用：不盲目发对话，留待下个机会点（只记日志）
-        _note("activation", "skipped", "活跃度接口不可用", by_detail=True)
+        note("activation", "skipped", "活跃度接口不可用", by_detail=True)
         return False
     base = _ACTIVATION_BASE
     headers = _activation_headers(token, uid, domain)
 
     # ① 建会话
     conv_name = "daily-activate-" + datetime.date.today().isoformat()
-    body1 = json.dumps({"name": conv_name + "-" + _new_client_token()[:8]}).encode("utf-8")
+    body1 = json.dumps({"name": conv_name + "-" + new_client_token()[:8]}).encode("utf-8")
     c1, t1 = post(base + "/console/webchat/conversations",
                   token, uid, domain, headers, body=body1)
     conv_id = ""
@@ -470,11 +439,11 @@ def _activation_do(cfg, identity):
 
     # ③ /v2/report 三类事件上报（活跃计分关键）
     now_ms = int(datetime.datetime.now().timestamp() * 1000)
-    rid = "cmb-" + _new_client_token()
+    rid = "cmb-" + new_client_token()
     common = {"userId": uid, "userNickname": "", "ideName": "web-Agents",
               "ideType": "web-Agents", "mode": "CLOUD", "userAgent": _ACTIVATION_UA,
               "os": "Win32", "timezone": "Asia/Shanghai"}
-    mid = state["mid"] or ("cmb-" + _new_client_token())
+    mid = state["mid"] or ("cmb-" + new_client_token())
     events = [
         {"eventCode": "chat_request_send", "timestamp": now_ms, "reportDelay": 0,
          **common, "mode": "craft", "conversationId": conv_id, "requestId": rid,
@@ -517,13 +486,13 @@ def _activation_tick(cfg):
         _ACTIVATION_DONE_DATE = None
         _ACTIVATION_LAST_DATE = today
     if not cfg.get("activation_enabled"):
-        _note("activation", "skipped", "未启用", by_detail=True)
+        note("activation", "skipped", "未启用", by_detail=True)
         return
     if _ACTIVATION_DONE_DATE == today:
-        _note("activation", "skipped", "当日已激活", by_detail=True)
+        note("activation", "skipped", "当日已激活", by_detail=True)
         return
     try:
-        identity = wbcredential.get_identity()
+        identity = credential_store.get_identity()
     except Exception as e:
         log("activation identity ERROR %s: %s" % (type(e).__name__, e))
         return
@@ -543,7 +512,7 @@ def _settle_tick(cfg):
     ③ 达 SETTLE_MAX_ROUNDS。写接口靠服务端幂等保护重入，气球循环后弹一次。
     """
     try:
-        identity = wbcredential.get_identity()
+        identity = credential_store.get_identity()
     except Exception as e:
         log("settle identity ERROR %s: %s" % (type(e).__name__, e))
         return

@@ -20,7 +20,7 @@ from .win32 import (U, S, K, A, G, C, w, LRESULT, WNDPROC, _base,
 
 from .settings import (_read_cfg, _settings_save, _hint_show,
                        _host_dbg)  # noqa: F401
-from .logview import _refresh_log  # noqa: F401
+from .log_view import _refresh_log  # noqa: F401
 from .search import _hint_popup_proc, _search_proc  # noqa: F401
 from .layout import _main_proc, _layout  # noqa: F401
 from .tray import (_notify, _balloon, _menu, _tray_register, _proc)  # noqa: F401

@@ -10,7 +10,7 @@ from .win32 import (U, S, K, A, G, C, w, LRESULT, WNDPROC, _base,
 
 from .state import _state
 from .settings import _hint_show, _host_dbg  # noqa: F401
-from .logview import _scroll_end, _tab_sel, _visible_edit, _scroll_caret  # noqa: F401
+from .log_view import _scroll_end, _tab_sel, _visible_edit, _scroll_caret  # noqa: F401
 
 # 由 gui.layout 在定义完成后注入真实重排函数（避免 search↔layout 顶层循环导入）。
 _layout = None

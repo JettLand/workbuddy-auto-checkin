@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""从 tray_host.py 拆分：GUI 布局/窗口过程/消息循环/入口。"""
+"""从 tray_host.py 拆分：GUI 布局/窗口过程。"""
 
 import base64
 import ctypes
@@ -18,7 +18,7 @@ from .win32 import (U, S, K, A, G, C, w, LRESULT, WNDPROC, _base,
 from .settings import (_read_cfg, _settings_save, _autostart_lock_sync,
                        _hint_show, _hint_expire, _settings_load,
                        _host_dbg)  # noqa: F401
-from .logview import (_log_load_full, _refresh_log, _show_tab, _scroll_end,
+from .log_view import (_log_load_full, _refresh_log, _show_tab, _scroll_end,
                       _tab_sel, _visible_edit)  # noqa: F401
 from .search import (_find_next, _find_prev, _search_show, _search_hide,
                      _hint_popup_proc, _search_proc)  # noqa: F401

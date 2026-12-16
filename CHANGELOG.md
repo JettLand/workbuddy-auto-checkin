@@ -4,6 +4,19 @@
 
 ---
 
+## v5.0.0（2026-12-16）
+
+**架构真模块化：基建按功能聚合 + 依赖分层，业务插件化（第三次重构，破坏性 major）**
+
+- **顶层架构**：基建模块化（`core/` + `credential/` 按职责单一、依赖单向拆到不可再合）、业务插件化（`plugins/01–05` 保持声明式 SPEC + 底座能力统一注入）。全部对外符号契约与签到行为等价。
+- **core 真拆**：`core/logging.py` 拆出 `notify`（告警）、`config.py` 拆出 `schedule`（调度时点）+ `token`（令牌到期），`config` 保留配置读写/开关并 re-export 保契约；新增 `plugin_helpers`（幂等 token + 按天去重日志工厂）。`logutil.py`→`log_store.py` 语义化改名。`SCHEDULE` 从 `defaults.checkin_time` 派生，消除双真源。
+- **credential 分层**：`wbcredential.py`（463 行单文件）拆为 `credential/{base→crypto→scan→store}` 四层单向无环包，`credential_store.py` 改薄入口（4 函数 + 2 全局契约不变），可变全局 `_LAST_IDENTITY_SOURCE` 用 PEP 562 动态代理避免 import 快照。原三角循环依赖按依赖分层彻底消除。
+- **插件去重指向真源**：`03_checkin.py` 删 `_token_expiry_info`/`_schedule_from_cfg`/`next_run_at` 三处重复定义，改由 `make_ctx()` 注入 core 真源符号——插件仍为零业务 import 的插件式模块。04/05 两份 `_new_client_token`（前缀语义不同）与 `_note`（签名不同）全归一到 `plugin_helpers`，字节等价、各持独立去重闭包。
+- **注入链修复**：`payload.py` 转发循环补 `notify` 模块（否则 `_alert` 迁走后告警静默）；`make_ctx()` 补注入 `_schedule_from_cfg`/`next_run_at`/`new_client_token`/`make_note`。
+- **清单单一真源**：删除 `defaults.DEFAULT_CONFIG` 中零消费的 `entry_script`/`required_files` 死键，`boot.py` 的 `DEFAULT_ENTRY`/`DEFAULT_REQUIRED` 为启动清单唯一真源，新增 R17 机检防复活。`wbcredential.py`→`credential_store.py`、`gui/logview.py`→`gui/log_view.py` 语义化改名。
+- **机检扩展**：`test_modularity` 22→25（credential 包纳入模块清单 + R17 + 符号契约/动态代理/注入符号断言），`test_behavior` 9→11（token/note 字节等价用例）；R14/R9 适配薄入口 re-export 与分包局部绑定。`gui/layout.py` docstring 订正（消息循环实际在 bootstrap）。
+- **边界**：分享版构筑器 `share-build/` 本次不动（红线），阶段 1 交付后至阶段 2 随动前 `test_share_build.py` 7 项处于预期失败、分享版构筑不可用；借用 `git diff` 证写操作/判据/字段语义/速查表零改，零新增第三方 import。推送由阁主手动。
+
 ## v4.2.0（2026-12-16）
 
 **精简：doctor 去插件化，回归单文件内联**

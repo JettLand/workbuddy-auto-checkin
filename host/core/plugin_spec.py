@@ -12,9 +12,13 @@ from dataclasses import dataclass, field
 from types import SimpleNamespace
 from typing import FrozenSet, Mapping, Optional, Tuple
 
-from .logging import log, _alert
+from .logging import log
+from .notify import _alert
 from .http import get, post, post_stream, _resp_data
-from .config import (_save_config, _parse_hhmm, _token_expiry_info, SCHEDULE)
+from .config import _save_config
+from .schedule import _parse_hhmm, _schedule_from_cfg, next_run_at, SCHEDULE
+from .token import _token_expiry_info
+from .plugin_helpers import new_client_token, make_note
 
 RETRY_MAX = 6
 
@@ -74,6 +78,8 @@ def make_ctx(tray_notify=None, tray_balloon=None):
         _resp_data=_resp_data, _save_config=_save_config,
         _parse_hhmm=_parse_hhmm, SCHEDULE=SCHEDULE, RETRY_MAX=RETRY_MAX,
         _token_expiry_info=_token_expiry_info,
+        _schedule_from_cfg=_schedule_from_cfg, next_run_at=next_run_at,
+        new_client_token=new_client_token, make_note=make_note,
         _tray_notify=tray_notify, _tray_balloon=tray_balloon,
     )
 

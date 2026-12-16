@@ -91,7 +91,7 @@ class EnvOverrideTests(unittest.TestCase):
     """项目级 env 覆盖：子进程隔离验证 LOCALAPPDATA 覆盖派生 AUTH_FILE。"""
 
     def test_localappdata_override(self):
-        code = ("import sys; sys.path.insert(0, %r); import wbcredential as w; "
+        code = ("import sys; sys.path.insert(0, %r); import credential_store as w; "
                 "print(w.AUTH_FILE)" % HOST)
         env = dict(os.environ, WB_CHECKIN_LOCALAPPDATA="Z:\\custom_local")
         p = subprocess.run([sys.executable, "-c", code],
@@ -99,6 +99,52 @@ class EnvOverrideTests(unittest.TestCase):
                            env=env)
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertIn("Z:\\custom_local", p.stdout)
+
+
+class PluginHelperByteEquivTests(unittest.TestCase):
+    """v5 重构：helper 归一后 token 字节等价、note 去重行为等价。"""
+
+    def test_token_bytes_equal_old_04_and_05(self):
+        import core.plugin_helpers as ph
+        fake = bytes(range(16))
+
+        def old_token(prefix):
+            b = bytearray(fake)
+            b[6] = (b[6] & 0x0F) | 0x40
+            b[8] = (b[8] & 0x3F) | 0x80
+            h = b.hex()
+            return prefix + "%s-%s-%s-%s-%s" % (
+                h[0:8], h[8:12], h[12:16], h[16:20], h[20:32])
+
+        with mock.patch.object(ph.os, "urandom", return_value=fake):
+            new = ph.new_client_token()
+        self.assertEqual(new, old_token(""))          # 04 原：无前缀
+        self.assertEqual("u-" + new, old_token("u-"))  # 05 原：自带 u-
+
+    def test_note_dedup_and_independence(self):
+        import core.plugin_helpers as ph
+
+        class FixedDate:
+            @staticmethod
+            def isoformat():
+                return "2026-12-16"
+
+        emitted = []
+        with mock.patch.object(ph.datetime, "date") as d:
+            d.today.return_value = FixedDate()
+            with mock.patch.object(ph, "log",
+                                   side_effect=lambda m, tag=None: emitted.append((tag, m))):
+                n1 = ph.make_note()
+                n2 = ph.make_note()
+                n1("buddy", "s", "d", True)
+                n1("buddy", "s", "d", True)   # 重复去重
+                n2("buddy", "s", "d", True)   # 独立表再记
+                n1("makeup", "s", "x", False)
+                n1("makeup", "s", "y", False)  # by_detail=False 按 (tag,state) 去重
+        self.assertEqual(emitted, [
+            ("buddy", "s (d)"), ("buddy", "s (d)"),
+            ("makeup", "s (x)"),
+        ])
 
 
 if __name__ == "__main__":

@@ -11,7 +11,7 @@ BASE = os.path.dirname(os.path.abspath(
 # 引导锚点唯一真源：入口与必需清单内联于 boot（config.json 已删除）。
 # 业务层静态配置种子＝defaults.DEFAULT_CONFIG，与引导层职责分离。
 DEFAULT_ENTRY = "tray_host.py"
-DEFAULT_REQUIRED = ("payload.py", "wbcredential.py", "logutil.py", "defaults.py")
+DEFAULT_REQUIRED = ("payload.py", "credential_store.py", "log_store.py", "defaults.py")
 
 
 def _fatal(msg):

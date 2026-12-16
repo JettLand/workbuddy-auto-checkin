@@ -4,7 +4,7 @@
 由 payload._load_plugins() 自动发现（phase=probe，排在 guard 之后、所有写插件之前，
 默认启用、同日间隔≥6 小时、跨日立即采样）。采样必须早于 checkin/growth/buddy_box
 的写接口，否则回参已被它们改写，失去观测意义；故用独立 probe 阶段，而非靠 order。
-底座符号 get/post 由 payload 注入；logutil/wbcredential 直接 import。
+底座符号 get/post 由 payload 注入；log_store/credential_store 直接 import。
 不含写接口：连登兑换到账四键由 growth 的 RAW 日志记录，本插件不触发兑换。
 
 白名单只采三类：仍存疑项（next_tier 配对、is_streak_day 触发周期）、判据边界
@@ -26,8 +26,8 @@ SPEC = PluginSpec(
 import datetime
 import json
 
-import logutil
-import wbcredential
+import log_store
+import credential_store
 
 _LOG = "field_probe"
 _SAMPLE_MIN_SECONDS = 6 * 3600    # 同一自然日内两次采样最小间隔（跨日不受此限，立即采）
@@ -95,7 +95,7 @@ def _load_baselines():
     BASELINE 行格式：`<stamp> <name> BASELINE: ["k1","k2",...]`
     """
     try:
-        path = logutil.log_path(_LOG)
+        path = log_store.log_path(_LOG)
         with open(path, "r", encoding="utf-8") as f:
             for line in f:
                 # 行格式：`YYYY-MM-DD HH:MM:SS <name> BASELINE: <json>`
@@ -117,12 +117,12 @@ def _snap(name, code, text):
     """单接口回参快照：只写白名单字段，全文数组与 UI 素材不落盘。"""
     global _BASELINES_LOADED
     if code != 200:
-        logutil.append(_LOG, "%s -> HTTP %s %s" % (name, code, text[:120]))
+        log_store.append(_LOG, "%s -> HTTP %s %s" % (name, code, text[:120]))
         return
     try:
         data = (json.loads(text) or {}).get("data") or {}
     except Exception as e:
-        logutil.append(_LOG, "%s -> parse ERROR %s" % (name, type(e).__name__))
+        log_store.append(_LOG, "%s -> parse ERROR %s" % (name, type(e).__name__))
         return
     if name in _FIELDS:
         picked = {p: _dig(data, p) for p in _FIELDS[name]}
@@ -139,18 +139,18 @@ def _snap(name, code, text):
     known = _KNOWN_KEYS.get(name)
     if known is None:
         _KNOWN_KEYS[name] = paths
-        logutil.append(_LOG, "%s BASELINE: %s" % (name, json.dumps(sorted(paths))))
+        log_store.append(_LOG, "%s BASELINE: %s" % (name, json.dumps(sorted(paths))))
     else:
         added = sorted(paths - known)
         if added:
-            logutil.append(_LOG, "%s NEW KEYS: %s" % (name, ",".join(added)))
+            log_store.append(_LOG, "%s NEW KEYS: %s" % (name, ",".join(added)))
             # 同步提醒到运行日志（daemon.log，GUI 实时可见），tag=probe 防掉 misc。
             log("字段探测：接口 %s 发现服务端新增字段 %s" % (
                 name, "、".join(added)), tag="probe")
         if paths != known:
             _KNOWN_KEYS[name] = paths
-            logutil.append(_LOG, "%s BASELINE: %s" % (name, json.dumps(sorted(paths))))
-    logutil.append(_LOG, "%s %s" % (name, json.dumps(_safe(picked), ensure_ascii=False)))
+            log_store.append(_LOG, "%s BASELINE: %s" % (name, json.dumps(sorted(paths))))
+    log_store.append(_LOG, "%s %s" % (name, json.dumps(_safe(picked), ensure_ascii=False)))
 
 
 def _read_last_sample():
@@ -161,7 +161,7 @@ def _read_last_sample():
     """
     try:
         last = None
-        with open(logutil.log_path(_LOG), "r", encoding="utf-8") as f:
+        with open(log_store.log_path(_LOG), "r", encoding="utf-8") as f:
             for line in f:
                 if "=== sample begin " not in line:
                     continue
@@ -182,15 +182,15 @@ def _field_probe_tick(cfg):
             and (now - last).total_seconds() < _SAMPLE_MIN_SECONDS):
         return
     try:
-        identity = wbcredential.get_identity()
+        identity = credential_store.get_identity()
     except Exception as e:
-        logutil.append(_LOG, "identity ERROR %s: %s" % (type(e).__name__, e))
+        log_store.append(_LOG, "identity ERROR %s: %s" % (type(e).__name__, e))
         return
     token, uid, domain = identity
     base = cfg["api_base"].rstrip("/")
     headers = cfg.get("auth_headers")
     # sample begin 行自带 ISO 时间戳，既是日志也是上次采样时间的唯一记录
-    logutil.append(_LOG, "=== sample begin %s ===" % now.isoformat(timespec="seconds"))
+    log_store.append(_LOG, "=== sample begin %s ===" % now.isoformat(timespec="seconds"))
     code, text = get(base + "/activity/growth/streak", token, uid, domain, headers)
     _snap("streak", code, text)
     code, text = get(base + "/activity/growth/heatmap", token, uid, domain, headers)
@@ -198,4 +198,4 @@ def _field_probe_tick(cfg):
     for path in cfg.get("checkin_status_paths", []):
         code, text = post(base + path, token, uid, domain, headers)
         _snap(path, code, text)
-    logutil.append(_LOG, "=== sample end ===")
+    log_store.append(_LOG, "=== sample end ===")

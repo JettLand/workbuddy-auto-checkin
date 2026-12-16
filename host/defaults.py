@@ -15,17 +15,10 @@ APP_NAME / APP_VERSION / APP_TITLE 是产品标识的唯一真源（模块级常
 
 # 产品标识唯一真源：改版本号只改 APP_VERSION 一处。
 APP_NAME = "WorkBuddy 自动签到"
-APP_VERSION = "v4.2.0"
+APP_VERSION = "v5.0.0"
 APP_TITLE = APP_NAME + " " + APP_VERSION
 
 DEFAULT_CONFIG = {
-    "entry_script": "tray_host.py",
-    "required_files": [
-        "payload.py",
-        "wbcredential.py",
-        "logutil.py",
-        "defaults.py",
-    ],
     "api_base": "https://copilot.tencent.com/v2",
     "turing_channel_id": 109144,
     "turing_product_name": "WorkBuddy",

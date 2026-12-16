@@ -6,12 +6,13 @@ phase 序列驱动，switch/钩子来自 SPEC 自声明，编排器不再硬编�
 行为等价 golden 见计划书 §8：guard→identity→primary→[401 force]→verify/retry→normal。
 """
 
-import wbcredential
+import credential_store
 
 from defaults import APP_NAME
 
-from .logging import log, _alert, _switch_on
-from .config import _read_cfg
+from .logging import log
+from .notify import _alert
+from .config import _read_cfg, _switch_on
 from . import plugins as _plugins
 
 # 续签去重状态唯一归属编排层（D9）：插件钩子只返回状态码，不自行弹窗去重。
@@ -84,7 +85,7 @@ def _run(trigger):
                 pfn(cfg)
 
         # phase=identity：编排层内置阶段（换发后重取即拿新 token）
-        identity = wbcredential.get_identity()
+        identity = credential_store.get_identity()
 
         # phase=primary：签到主节点，消费 result（函数体零改动，语义原样上抛）
         result = None
@@ -108,7 +109,7 @@ def _run(trigger):
                 elif st == "failed":
                     _renew_failed_alert()
             if forced:
-                identity = wbcredential.get_identity()  # 重取新 token
+                identity = credential_store.get_identity()  # 重取新 token
                 if pfn and _switch_on(cfg, psw):
                     result = pfn(cfg, identity)  # 重跑签到一次
                     log("%s trigger rerun -> %s" % (trigger, result))

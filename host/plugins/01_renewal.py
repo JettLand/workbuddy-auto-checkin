@@ -3,7 +3,7 @@
 
 由 payload._load_plugins() 经 runpy.run_path(init_globals=...) 加载。
 底座符号（log/_alert/get/post/_token_expiry_info 等）由 payload 注入；
-底层模块 wbcredential 直接 import（复用 read_refresh_token /
+底层模块 credential_store 直接 import（复用 read_refresh_token /
 write_renewed_session / token_expiry / route_a）。
 
 状态语义：success / skipped / failed，供编排层 C″ 与失败即弹（B2）消费。
@@ -23,7 +23,7 @@ import json
 import time
 import urllib.request
 
-import wbcredential
+import credential_store
 
 
 def _renewal_endpoint(cfg):
@@ -117,10 +117,10 @@ def _renewal_guard(cfg, force=False):
                 log("renew 跳过：剩余 %.2f 天 ≥ 27 天阈值" % remain)
             return "skipped"
 
-        refresh_jwt, key_id = wbcredential.read_refresh_token()
+        refresh_jwt, key_id = credential_store.read_refresh_token()
         # domain 取状态文件 auth.domain（缺省 www.workbuddy.cn）
         try:
-            with open(wbcredential.AUTH_FILE, "r", encoding="utf-8-sig") as f:
+            with open(credential_store.AUTH_FILE, "r", encoding="utf-8-sig") as f:
                 st = json.load(f)
             domain = (st.get("auth") or {}).get("domain") or "www.workbuddy.cn"
         except Exception:
@@ -135,7 +135,7 @@ def _renewal_guard(cfg, force=False):
         now_ms = int(time.time() * 1000)
         expires_at = now_ms + exp_in * 1000
         refresh_expires_at = now_ms + ref_exp_in * 1000
-        wbcredential.write_renewed_session(
+        credential_store.write_renewed_session(
             new_access, new_refresh, expires_at, refresh_expires_at, key_id,
             session_state)
 

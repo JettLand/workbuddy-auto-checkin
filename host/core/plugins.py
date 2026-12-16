@@ -7,7 +7,8 @@ import sys
 
 from defaults import APP_NAME
 
-from .logging import log, _alert
+from .logging import log
+from .notify import _alert
 from .plugin_spec import PluginSpec, effective_phase, make_ctx
 
 _BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))

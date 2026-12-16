@@ -15,9 +15,13 @@ import unittest
 HOST = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, HOST)
 
-CORE_MODULES = ["logging", "http", "config", "plugins", "orchestrator", "daemon"]
-GUI_MODULES = ["state", "win32", "settings", "logview", "search", "tray", "layout", "bootstrap"]
-ALL_MODULES = ["core." + m for m in CORE_MODULES] + ["gui." + m for m in GUI_MODULES]
+CORE_MODULES = ["logging", "notify", "http", "config", "schedule", "token",
+                "plugin_helpers", "plugins", "orchestrator", "daemon"]
+CREDENTIAL_MODULES = ["base", "crypto", "scan", "store"]
+GUI_MODULES = ["state", "win32", "settings", "log_view", "search", "tray", "layout", "bootstrap"]
+ALL_MODULES = (["core." + m for m in CORE_MODULES]
+               + ["credential." + m for m in CREDENTIAL_MODULES]
+               + ["gui." + m for m in GUI_MODULES])
 COMPOSITION_ROOTS = {"core.daemon", "core.orchestrator", "gui.bootstrap", "gui.layout"}
 
 
@@ -36,6 +40,10 @@ def _local_deps(mod):
         if isinstance(n, ast.ImportFrom):
             if n.level >= 1 and n.module:
                 deps.add(mod.rsplit(".", 1)[0] + "." + n.module)
+            elif n.level >= 1 and not n.module:
+                # from . import base / crypto（分包内相对导入子模块）
+                for a in n.names:
+                    deps.add(mod.rsplit(".", 1)[0] + "." + a.name)
             elif n.module and ("core." in n.module or "gui." in n.module):
                 deps.add(n.module)
         elif isinstance(n, ast.Import):
@@ -48,7 +56,7 @@ def _local_deps(mod):
 class TestModularity(unittest.TestCase):
     def test_m1_single_responsibility(self):
         """M1: 每模块有职责声明 docstring，且顶层函数 ≤ 20（防退化成新单体）。
-        函数数不作单一职责的硬指标（logview 的 EDIT 操作族内聚但函数多），
+        函数数不作单一职责的硬指标（log_view 的 EDIT 操作族内聚但函数多），
         职责边界以各模块 docstring + 计划书 §3 声明为准。"""
         for mod in ALL_MODULES:
             t = _tree(mod)
@@ -299,16 +307,29 @@ class TestModularity(unittest.TestCase):
                                     imported |= set(ast.literal_eval(x.value))
                                 except Exception:
                                     pass
+            # 局部绑定（函数形参/局部赋值）不算跨模块符号或本地模块引用
+            local_bound = set()
+            for fn in ast.walk(t):
+                if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    local_bound |= {a.arg for a in
+                                    (list(fn.args.args) + list(fn.args.kwonlyargs))}
+                    if fn.args.vararg:
+                        local_bound.add(fn.args.vararg.arg)
+                    if fn.args.kwarg:
+                        local_bound.add(fn.args.kwarg.arg)
+                if isinstance(fn, ast.Name) and isinstance(fn.ctx, ast.Store):
+                    local_bound.add(fn.id)
             used = {n.id for n in ast.walk(t)
-                    if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)}
+                    if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)
+                    and n.id not in local_bound}
             missing = sorted(n for n in used
                              if n.startswith("_") and n not in defs[mod]
                              and n not in imported and n in allnames)
             self.assertFalse(missing,
                              "%s 引用跨模块符号 %s 但不可见" % (mod, missing))
-            # 本地顶层 .py 模块（logutil/defaults/wbcredential 等）须显式导入
-            localmods = {"boot", "build", "defaults", "logutil", "payload",
-                         "tray_host", "wbcredential"}
+            # 本地顶层 .py 模块（log_store/defaults/credential_store 等）须显式导入
+            localmods = {"boot", "build", "defaults", "log_store", "payload",
+                         "tray_host", "credential_store"}
             miss_mod = sorted((used & localmods) - imported)
             self.assertFalse(miss_mod,
                              "%s 使用本地模块 %s 但未导入" % (mod, miss_mod))
@@ -375,13 +396,15 @@ class TestModularity(unittest.TestCase):
         req = set(boot_anchors["DEFAULT_REQUIRED"])
         self.assertEqual(boot_anchors["DEFAULT_ENTRY"], "tray_host.py")
         # 顶层被 from X import 的本地模块（defaults 被 core/config + gui 依赖）
-        topdeps = {"payload.py", "wbcredential.py", "logutil.py", "defaults.py"}
+        topdeps = {"payload.py", "credential_store.py", "log_store.py", "defaults.py"}
         self.assertTrue(topdeps <= req,
                         "required_files 漏顶层依赖: %s" % sorted(topdeps - req))
         # 分包存在且按各自真源列出对应 .py；不 import 任何模块（静态可判定）
-        for pkg, declared in (("core", ["logging", "http", "config", "plugins",
-                                        "orchestrator", "daemon"]),
-                              ("gui", ["state", "win32", "settings", "logview",
+        for pkg, declared in (("core", ["logging", "notify", "http", "config",
+                                        "schedule", "token", "plugin_helpers",
+                                        "plugins", "orchestrator", "daemon"]),
+                              ("credential", ["base", "crypto", "scan", "store"]),
+                              ("gui", ["state", "win32", "settings", "log_view",
                                        "search", "tray", "layout", "bootstrap"])):
             d = os.path.join(HOST, pkg)
             self.assertTrue(os.path.isdir(d), "%s/ 目录缺失" % pkg)
@@ -498,6 +521,10 @@ class TestModularity(unittest.TestCase):
                         for t in n.targets:
                             if isinstance(t, ast.Name):
                                 defined.add(t.id)
+                    elif isinstance(n, ast.ImportFrom):
+                        # 薄入口 re-export：from .schedule import SCHEDULE 等也是有效导出
+                        for a in n.names:
+                            defined.add(a.asname or a.name)
                 for alias in node.names:
                     self.assertIn(alias.name, defined,
                                   "%s 从 %s import %s 但目标未定义"
@@ -531,6 +558,46 @@ class TestModularity(unittest.TestCase):
         self.assertEqual(hooks["token_invalid"][1], "builtin")
         self.assertEqual(hooks["ok"][0], "verify_checkin")
         self.assertEqual(hooks["error"][0], "_retry_network")
+
+    def test_r17_no_dead_config_keys(self):
+        """R17(v5 重构)：DEFAULT_CONFIG 不得含 config.json 删除后的死键。
+
+        entry_script/required_files 全仓零消费，启动清单唯一真源在 boot.py。
+        """
+        import defaults
+        self.assertNotIn("entry_script", defaults.DEFAULT_CONFIG)
+        self.assertNotIn("required_files", defaults.DEFAULT_CONFIG)
+
+    def test_v5_symbol_contract_and_dynamic_proxy(self):
+        """v5 重构：薄入口符号契约 + 可变全局动态代理 + 工厂独立实例。"""
+        import credential_store as w
+        static = {"token_expiry", "get_identity", "read_refresh_token",
+                  "write_renewed_session", "AUTH_FILE"}
+        self.assertTrue(static <= set(dir(w)), "薄入口静态导出缺失: %s" % (static - set(dir(w))))
+        self.assertTrue(hasattr(w, "_LAST_IDENTITY_SOURCE"), "可变全局代理缺失")
+        # 动态代理读最新值（打桩真源，不写真实状态）
+        from credential import base
+        old = base._LAST_IDENTITY_SOURCE
+        try:
+            base._LAST_IDENTITY_SOURCE = "memory-jwt"
+            self.assertEqual(w._LAST_IDENTITY_SOURCE, "memory-jwt")
+        finally:
+            base._LAST_IDENTITY_SOURCE = old
+        # 工厂每次返回独立去重表
+        from core.plugin_helpers import make_note
+        self.assertIsNot(make_note(), make_note(), "make_note 须返回独立闭包")
+
+    def test_v5_ctx_injection_and_schedule_derivation(self):
+        """v5 重构：注入符号集 + SCHEDULE 派生单一真源。"""
+        from core.plugin_spec import make_ctx
+        c = make_ctx()
+        keys = ("_token_expiry_info", "_schedule_from_cfg", "next_run_at",
+                "_alert", "new_client_token", "make_note")
+        for k in keys:
+            self.assertTrue(hasattr(c, k), "make_ctx 缺注入符号 %s" % k)
+        from core.schedule import SCHEDULE, _parse_hhmm
+        from defaults import DEFAULT_CONFIG
+        self.assertEqual(SCHEDULE, [_parse_hhmm(DEFAULT_CONFIG["checkin_time"])])
 
 
 if __name__ == "__main__":

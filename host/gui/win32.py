@@ -7,7 +7,7 @@
 import base64
 import ctypes
 import ctypes.wintypes as w
-import logutil
+import log_store
 import os
 import sys
 
@@ -227,7 +227,7 @@ def _base():
 
 def _host_log(msg):
     try:
-        logutil.append("host", msg)
+        log_store.append("host", msg)
     except Exception:
         pass
 

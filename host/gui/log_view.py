@@ -4,7 +4,7 @@
 import ctypes
 import os
 import json
-import logutil
+import log_store
 from .state import _state
 from .win32 import *  # noqa: F401,F403
 from .win32 import (U, S, K, A, G, C, w, LRESULT, WNDPROC, _base,
@@ -14,7 +14,7 @@ from .win32 import (U, S, K, A, G, C, w, LRESULT, WNDPROC, _base,
 from .settings import _settings_load, _host_dbg  # noqa: F401
 
 def _log_path():
-    return logutil.log_path("daemon")
+    return log_store.log_path("daemon")
 
 def _scroll_caret(edit):
     """把光标滚入视野（不改变选区）。"""

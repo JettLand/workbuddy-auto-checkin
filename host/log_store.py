@@ -91,7 +91,7 @@ def trim_logs():
                 pass
             try:
                 with open(path, "a", encoding="utf-8") as f:
-                    f.write(stamp() + " logutil trim skipped (busy)\n")
+                    f.write(stamp() + " log_store trim skipped (busy)\n")
             except OSError:
                 pass
 
