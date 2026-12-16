@@ -92,7 +92,7 @@ share-build/             分享版构筑器（build.py + BUILD.md）
 
 ## 分享版构筑（share-build）
 
-对外分享用加密版 exe 的构筑器入库于 `share-build/`（`build.py` + `BUILD.md`），产物落平级 `checkin-secure-build/`（**不入源码库**）。v4.0.1 起直取源码真源：`sync` 按白名单（顶层 5 + `core/` 8 + `gui/` 9 + `plugins/` 动态发现，排除 `tests/`、`*_field_probe.py`、`build.py`、`boot.py`）从 `host/` 拉到产物目录 `.work/` 中间态（每次清空），`patch` 静态化（runpy→静态 import、路径基准改 exe 目录、零 config.json），`nuitka` 编译后 `verify`。主仓源码零改动；改到 patch 锚点行时 fail-closed 报停并提示更新 `PATCH_RULES`。详见 `share-build/BUILD.md`。
+对外分享用加密版 exe 的构筑器入库于 `share-build/`（`build.py` + `BUILD.md`），产物落平级 `checkin-secure-build/`（**不入源码库**）。构筑器直取源码真源：`sync` 按白名单（顶层 5 + `core/` 12 + `gui/` 9 + `credential/` 5 + `plugins/` 动态发现，排除 `tests/`、`*_field_probe.py`、`build.py`、`boot.py`、`doctor.py`）从 `host/` 拉到产物目录 `.work/` 中间态（每次清空），`patch` 静态化（runpy→静态 import、路径基准改 exe 目录、零 config.json），`nuitka` 编译后 `verify`。主仓源码零改动；改到 patch 锚点行时 fail-closed 报停并提示更新 `PATCH_RULES`。详见 `share-build/BUILD.md`。
 
 ## agent 操作契约（红线）
 

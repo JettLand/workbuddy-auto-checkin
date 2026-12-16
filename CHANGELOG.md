@@ -15,7 +15,8 @@
 - **注入链修复**：`payload.py` 转发循环补 `notify` 模块（否则 `_alert` 迁走后告警静默）；`make_ctx()` 补注入 `_schedule_from_cfg`/`next_run_at`/`new_client_token`/`make_note`。
 - **清单单一真源**：删除 `defaults.DEFAULT_CONFIG` 中零消费的 `entry_script`/`required_files` 死键，`boot.py` 的 `DEFAULT_ENTRY`/`DEFAULT_REQUIRED` 为启动清单唯一真源，新增 R17 机检防复活。`wbcredential.py`→`credential_store.py`、`gui/logview.py`→`gui/log_view.py` 语义化改名。
 - **机检扩展**：`test_modularity` 22→25（credential 包纳入模块清单 + R17 + 符号契约/动态代理/注入符号断言），`test_behavior` 9→11（token/note 字节等价用例）；R14/R9 适配薄入口 re-export 与分包局部绑定。`gui/layout.py` docstring 订正（消息循环实际在 bootstrap）。
-- **边界**：分享版构筑器 `share-build/` 本次不动（红线），阶段 1 交付后至阶段 2 随动前 `test_share_build.py` 7 项处于预期失败、分享版构筑不可用；借用 `git diff` 证写操作/判据/字段语义/速查表零改，零新增第三方 import。推送由阁主手动。
+- **边界**：`git diff` 证写操作/判据/字段语义/速查表零改，零新增第三方 import。推送由阁主手动。
+- **分享版构筑器随动（阶段 2 并入本版本）**：`share-build/build.py` 白名单 26→35（随 3 处改名 + core 4/credential 5 分层新增），`PATCH_RULES` 锚点随 `logutil`→`log_store` 改名与 `core/config.py` import 头重定位；`test_share_build.py` 7 项由预期失败转全绿（T1 独立 golden-master 期望集随动）；`BUILD.md`/`README.md` 白名单口径同步。按 D-02 去版本硬编：构筑器 docstring 与文档不再硬编 `v4.0.x`，版本真源唯一＝`defaults.APP_VERSION`；`host/` 源码零改。
 
 ## v4.2.0（2026-12-16）
 

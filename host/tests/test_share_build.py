@@ -29,19 +29,24 @@ class TestShareBuild(unittest.TestCase):
         cls.b = _load_builder()
 
     def test_T1_白名单精确性(self):
-        """PY_FILES 由构筑器动态发现插件：5 顶层 + core 8 + gui 9 + plugins 4 = 26。"""
+        """独立 golden-master：5 顶层 + core 12 + gui 9 + credential 5 + plugins 4 = 35。
+
+        期望集刻意硬编码、不引用 build.PY_FILES——否则与被测对象同源、变自证假绿。
+        """
         py = set(self.b.PY_FILES)
         expect = {
-            "tray_host.py", "payload.py", "logutil.py", "wbcredential.py", "defaults.py",
+            "tray_host.py", "payload.py", "log_store.py", "credential_store.py", "defaults.py",
             *("core/" + n for n in ("__init__.py", "config.py", "http.py", "logging.py",
+                                    "notify.py", "schedule.py", "token.py", "plugin_helpers.py",
                                     "daemon.py", "orchestrator.py", "plugins.py", "plugin_spec.py")),
             *("gui/" + n for n in ("__init__.py", "state.py", "win32.py", "settings.py",
-                                   "logview.py", "search.py", "tray.py", "layout.py", "bootstrap.py")),
+                                   "log_view.py", "search.py", "tray.py", "layout.py", "bootstrap.py")),
+            *("credential/" + n for n in ("__init__.py", "base.py", "crypto.py", "scan.py", "store.py")),
             "plugins/01_renewal.py", "plugins/03_checkin.py",
             "plugins/04_growth.py", "plugins/05_buddy_box.py",
         }
         self.assertEqual(py, expect, "白名单与期望不符（多/少文件？）")
-        self.assertEqual(len(py), 26, "白名单总数应为 26")
+        self.assertEqual(len(py), 35, "白名单总数应为 35")
 
     def test_T1b_插件动态发现(self):
         """_discover_plugins 排除 field_probe、纳入 buddy_box、按序号升序。"""
@@ -66,12 +71,13 @@ class TestShareBuild(unittest.TestCase):
             self.assertNotIn(banned, py, "%s 不应进入分享版编译白名单" % banned)
 
     def test_T3_包标记处理正确(self):
-        """core/gui 的 __init__.py 须随真源复制（非空），plugins 的生成。"""
+        """core/gui/credential 的 __init__.py 须随真源复制（非空），plugins 的生成。"""
         py = set(self.b.PY_FILES)
         self.assertIn("core/__init__.py", py)
         self.assertIn("gui/__init__.py", py)
-        # 真源 core/gui 的 __init__.py 含内容（非空），是复制而非生成
-        for p in ("core/__init__.py", "gui/__init__.py"):
+        self.assertIn("credential/__init__.py", py)
+        # 真源 core/gui/credential 的 __init__.py 含内容（非空），是复制而非生成
+        for p in ("core/__init__.py", "gui/__init__.py", "credential/__init__.py"):
             self.assertGreater(os.path.getsize(os.path.join(HOST, p)), 0,
                                "%s 真源应非空（含 __all__）" % p)
         self.assertNotIn("plugins/__init__.py", py)  # 由 sync 生成
@@ -129,6 +135,13 @@ class TestShareBuild(unittest.TestCase):
             # 动态发现纳入 buddy_box：落盘应有剥离前缀的 buddy_box.py
             self.assertTrue(os.path.isfile(os.path.join(self.b.WORK, "plugins", "buddy_box.py")),
                             "buddy_box 应被动态发现并纳入分享版")
+            # v5 新增分层模块须随白名单落盘（凭据链 + core 拆分）
+            for newmod in ("credential/store.py", "credential/crypto.py",
+                           "core/notify.py", "core/schedule.py",
+                           "core/token.py", "core/plugin_helpers.py",
+                           "log_store.py", "credential_store.py"):
+                self.assertTrue(os.path.isfile(os.path.join(self.b.WORK, newmod)),
+                                "v5 新增模块应落盘：" + newmod)
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 

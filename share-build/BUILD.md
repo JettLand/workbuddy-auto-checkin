@@ -1,4 +1,4 @@
-# 分享版构筑工程（v4.0.0 · 直取源码真源）
+# 分享版构筑工程（直取源码真源）
 
 构筑器 `build.py` 入库于源码库 `share-build/`，构筑产物落平级 `checkin-secure-build/`（不入源码库）。所有输入从源码真源 `workbuddy-auto-checkin/host/` 按精确白名单拉取，产物不反向污染主仓。
 
@@ -13,14 +13,14 @@
 
 ## 二、为什么要"静态化改造"（核心）
 
-主仓 v4.0.0 是 `boot → tray_host → payload → plugins` 的动态加载链（runpy），且 `core/`、`gui/` 包化。Nuitka 是静态编译器，看不到 runpy 动态路径，也看不到插件目录扫描——直接编译会导致 exe 内插件全空（签到链不执行）、缺包。`build.py patch` 阶段做四件事（**业务判据零改动**，只换加载方式与路径基准）：
+主仓当前是 `boot → tray_host → payload → plugins` 的动态加载链（runpy），且 `core/`、`gui/`、`credential/` 包化。Nuitka 是静态编译器，看不到 runpy 动态路径，也看不到插件目录扫描——直接编译会导致 exe 内插件全空（签到链不执行）、缺包。`build.py patch` 阶段做四件事（**业务判据零改动**，只换加载方式与路径基准）：
 
 1. 新建 `secure_boot.py` 静态 `import tray_host` 替代 boot 的 runpy 与外置文件校验；入口先把 `.work/` 根加入 `sys.path` 使 `core`/`gui`/`plugins` 包可被定位。
 2. `gui/bootstrap._payload` 的 runpy → 静态 `import payload` + 托盘三符号（`_tray_notify`/`_tray_balloon`/`_cfg_wake`）属性注入；符号先在 payload globals 就位，其顶层转发循环再送往 core 消费模块（等价 runpy 的 `init_globals` 语义）。
 3. `core/plugins._discover_plugins` 的 runpy → 顶层静态 import 插件模块 + 逐模块 `setattr` 注入 13 底座符号 + `vars(mod)` 取 ns；保留 `SPEC` typed 校验、重名检查、`depends_on` 拓扑、能力校验、hook 解析逐字不变。**插件模块由构筑器 `build.py` 的 `_discover_plugins()` 在模块加载期动态扫描 `host/plugins/*.py` 得出**（匹配 `<数字>_<名>.py`、排除 `field_probe`、按序号升序），据此生成静态 import 行、模块 tuple 与虚拟序号 tuple——**构筑器零硬编码插件名/序号，增删插件或改序号时本文件零改动**；无 `<数字>_` 结构的插件文件 fail-closed 报停，避免漏采。插件启动序号真源为主仓文件名 `<数字>_` 前缀（主仓 `_order_from_filename` 解析，主仓 `SPEC` 已无 order 字段）；静态版落盘名剥离前缀，`sync`/`patch` 按发现顺序补虚拟机文件名喂给同一解析函数，故静态版四插件 order 为 1/3/4/5（`renewal/checkin/growth/buddy_box`；`depends_on` 链已全序，order 仅 tie-break）。
-4. 路径基准：`core/config`、`core/plugins`、`logutil`、`payload`、`gui/win32` 五处的 `__file__`/`sys.executable` 改为 `WB_SECURE_BASE or sys.argv[0]` 目录（onefile 下 `sys.executable` 是临时解压目录、`sys.argv[0]` 才是原 exe）。`config.json` 已删除，静态种子在 `defaults.DEFAULT_CONFIG`（代码内），运行时设置落 `state/runtime.json`。
+4. 路径基准：`core/config`、`core/plugins`、`log_store`、`payload`、`gui/win32` 五处的 `__file__`/`sys.executable` 改为 `WB_SECURE_BASE or sys.argv[0]` 目录（onefile 下 `sys.executable` 是临时解压目录、`sys.argv[0]` 才是原 exe）。`config.json` 已删除，静态种子在 `defaults.DEFAULT_CONFIG`（代码内），运行时设置落 `state/runtime.json`。
 
-**编译白名单**（`PY_FILES`，当前 26 文件）：顶层 5（`tray_host/payload/logutil/wbcredential/defaults`）+ `core/` 8（含非空 `__init__.py`）+ `gui/` 9（含非空 `__init__.py`）+ `plugins/` N（N 由 `_discover_plugins()` 动态发现、当前 4：`01_renewal/03_checkin/04_growth/05_buddy_box`，`sync` 落盘剥离前缀供静态 import；增删插件自动跟随）。**排除**：`boot.py`（secure_boot 替代）、`build.py`（开发期构筑器）、`plugins/*_field_probe.py`（临时诊断）、`tests/`、`logs/`、`state/`、`*.exe`（仅图标源）。
+**编译白名单**（`PY_FILES`，当前 35 文件）：顶层 5（`tray_host/payload/log_store/credential_store/defaults`）+ `core/` 12（含非空 `__init__.py`，含 `notify/schedule/token/plugin_helpers`）+ `gui/` 9（含非空 `__init__.py`，`logview` 已改名 `log_view`）+ `credential/` 5（`__init__/base/crypto/scan/store`，四层单向无环包）+ `plugins/` N（N 由 `_discover_plugins()` 动态发现、当前 4：`01_renewal/03_checkin/04_growth/05_buddy_box`，`sync` 落盘剥离前缀供静态 import；增删插件自动跟随）。**排除**：`boot.py`（secure_boot 替代）、`build.py`（开发期构筑器）、`doctor.py`（离线自检工具）、`plugins/*_field_probe.py`（临时诊断）、`tests/`、`logs/`、`state/`、`*.exe`（仅图标源）。
 
 ## 三、目录结构与数据流向
 

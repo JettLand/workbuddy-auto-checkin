@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""分享版构筑器（v4.0.0 架构 · 直取源码真源）。
+"""分享版构筑器（直取源码真源）。
 
 用法：
     python build.py              # 默认 all：sync -> patch -> cython -> nuitka -> verify
@@ -79,13 +79,17 @@ _STATIC_ORDER_TUPLE = "(" + ", ".join(str(o) for o, _, _ in _PLUGINS) + ")"
 # 精确编译白名单（分享版运行必需；plugins 段由 _discover_plugins 动态生成，开发/测试脚本排除）
 PY_FILES = (
     # 顶层 5（boot.py 由 secure_boot 替代、build.py 为开发期工具，均不入）
-    "tray_host.py", "payload.py", "logutil.py", "wbcredential.py", "defaults.py",
-    # core/ 8（含非空 __init__.py）
+    "tray_host.py", "payload.py", "log_store.py", "credential_store.py", "defaults.py",
+    # core/ 12（含非空 __init__.py；notify/schedule/token/plugin_helpers 为分层后新增）
     "core/__init__.py", "core/config.py", "core/http.py", "core/logging.py",
+    "core/notify.py", "core/schedule.py", "core/token.py", "core/plugin_helpers.py",
     "core/daemon.py", "core/orchestrator.py", "core/plugins.py", "core/plugin_spec.py",
     # gui/ 9（含非空 __init__.py）
     "gui/__init__.py", "gui/state.py", "gui/win32.py", "gui/settings.py",
-    "gui/logview.py", "gui/search.py", "gui/tray.py", "gui/layout.py", "gui/bootstrap.py",
+    "gui/log_view.py", "gui/search.py", "gui/tray.py", "gui/layout.py", "gui/bootstrap.py",
+    # credential/ 5（四层单向无环包 + 非空 __init__.py，薄入口 credential_store 依赖）
+    "credential/__init__.py", "credential/base.py", "credential/crypto.py",
+    "credential/scan.py", "credential/store.py",
     # plugins/：动态发现（源码 plugins/*.py 排除 field_probe，按序号升序）
     *tuple(src for _, _, src in _PLUGINS),
 )
@@ -164,9 +168,18 @@ PATCH_RULES = (
      '    payload.main()',
      1),
     # 静态化②：core/plugins 顶层 import 插件模块，使 Nuitka 静态可见（模块名动态发现）。
+    # 治本补偿：动态版 runpy 用 init_globals 在插件模块体执行前注入底座符号；静态 import
+    # 则在模块体执行时即需 make_note/new_client_token（growth/buddy_box 顶层 note=make_note()）。
+    # 这里在 import 插件前把 ctx 工厂预热到 builtins（插件全局查找回退），import 完成由
+    # 静态化③的 setattr 用同一 ctx 真源覆盖——等价动态语义，符号单一真源、零硬编码插件名。
     ("core/plugins.py",
      'from .plugin_spec import PluginSpec, effective_phase, make_ctx\n',
      'from .plugin_spec import PluginSpec, effective_phase, make_ctx\n'
+     + 'import builtins as _static_blt\n'
+     + 'for _ctx_k in ("make_note", "new_client_token"):\n'
+     + '    if not hasattr(_static_blt, _ctx_k):\n'
+     + '        setattr(_static_blt, _ctx_k, getattr(make_ctx(), _ctx_k))\n'
+     + 'del _static_blt, _ctx_k\n'
      + _STATIC_IMPORTS + '  # 静态化：Nuitka 可见（动态发现 %d 插件，排除 field_probe）\n' % len(_PLUGINS),
      1),
     # 静态化③：_discover_plugins 遍历已导入模块对象，属性注入等价 init_globals。
@@ -198,12 +211,12 @@ PATCH_RULES = (
      '        return []\n',
      '    plugins_dir = os.path.join(_BASE, "plugins")\n',
      1),
-    # 路径基准①：logutil.py 由 __file__ 改 exe 目录（补 import sys）。
-    ("logutil.py",
+    # 路径基准①：log_store.py 由 __file__ 改 exe 目录（补 import sys）。
+    ("log_store.py",
      'import datetime\nimport os\nimport time\n',
      'import datetime\nimport os\nimport sys\nimport time\n',
      1),
-    ("logutil.py",
+    ("log_store.py",
      '# 本模块恒为外置脚本（随 exe 同目录），__file__ 即真实路径：\n'
      '# 冻结态 runpy 加载外置脚本时其 __file__ 亦指向磁盘文件，无需 sys。\n'
      'BASE = os.path.dirname(os.path.abspath(__file__))',
@@ -219,10 +232,10 @@ PATCH_RULES = (
      '        or os.path.dirname(os.path.abspath(sys.argv[0])))\n'
      'sys.path.insert(0, BASE)',
      1),
-    # 路径基准③：core/config.py（补 import sys）。
+    # 路径基准③：core/config.py（补 import sys；datetime/time 已迁出，现头 2 行）。
     ("core/config.py",
-     'import datetime\nimport json\nimport os\nimport time\n',
-     'import datetime\nimport json\nimport os\nimport sys\nimport time\n',
+     'import json\nimport os\n',
+     'import json\nimport os\nimport sys\n',
      1),
     ("core/config.py",
      'BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))',
