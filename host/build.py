@@ -68,7 +68,14 @@ def main():
         cmd += ["--collect-all=cryptography",
                 "--distpath", BASE, "--workpath", os.path.join(BASE, "build"),
                 "--specpath", BASE, os.path.join(BASE, "boot.py")]
-        r = subprocess.run(cmd)
+        # Python 3.15 把 python3t.dll 藏在 abi3t-compat/ 子目录，PyInstaller 6.22.3
+        # 不主动收集它，致 abi3t 扩展（cryptography 51 的 _rust.pyd）运行时
+        # DLL load failed（PyInstaller #9562）。将其目录加入 PATH 即可被依赖分析解析并收集。
+        env = os.environ.copy()
+        compat = os.path.join(os.path.dirname(sys.executable), "abi3t-compat")
+        if os.path.isfile(os.path.join(compat, "python3t.dll")):
+            env["PATH"] = compat + os.pathsep + env.get("PATH", "")
+        r = subprocess.run(cmd, env=env)
         if r.returncode:
             sys.exit("PyInstaller 失败 rc=%d" % r.returncode)
     finally:
