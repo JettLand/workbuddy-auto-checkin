@@ -2,7 +2,7 @@
 
 > Windows 下 WorkBuddy 每日积分签到的独立后台常驻程序，不依赖客户端运行、不内置签到、不用自动化任务。
 
-- 版本 **v4.1.0** · 许可 **MIT** · 平台 Windows 10 / 11
+- 版本 **v4.2.0** · 许可 **MIT** · 平台 Windows 10 / 11
 - 接口字段语义、判据与取值见同目录 [`WorkBuddy接口字段速查表.md`](WorkBuddy接口字段速查表.md)，本文不重复。
 
 ---
@@ -28,7 +28,7 @@ python host/payload.py        # 源码运行，需 cryptography；boot.py 亦可
 python host/doctor.py         # 离线自检：查版本/配置/凭据/令牌/插件/env，不解密不联网
 ```
 
-doctor 的检测项在 `host/doctor_checks/`，按 `<数字>_<名>.py` 串行装载；增删一项只需加/删一个文件，调度器与既有检测脚本零改动。
+doctor 的 6 项检测内联于 `host/doctor.py`（`CHECKS` 列表），串行只读执行；改/加一项直接编辑该文件，无插件发现与调度层。
 
 `host/build.py` 从入口脚本内嵌图标解码生成临时 ico → PyInstaller 打包（固化 hidden-import/图标/collect-all）→ 清理中间产物；目标 exe 运行时 fail-closed 提示先退出。exe 已被 `.gitignore` 排除。
 

@@ -1,74 +1,87 @@
 # -*- coding: utf-8 -*-
-"""离线自检调度器：扫描 doctor_checks/*.py，串行调度，统一输出。
+"""离线自检：内联 6 项只读检测，串行执行，统一输出。
 
-零第三方依赖、不进冻结 exe、不进分享版。检测项可增删——加/删一个文件即可，
-本调度器与既有检测脚本零改动（v1.2 裁定：瞬时只读任务不并行、不分片）。
+零第三方依赖、不进冻结 exe、不进分享版。检测项固定内联、顺序稳定；
+改/加一项直接编辑本文件 CHECKS 列表，无插件发现/契约/调度层。
 """
 import os
-import runpy
 import sys
 
 _BASE = os.path.dirname(os.path.abspath(__file__))
-_CHECKS = os.path.join(_BASE, "doctor_checks")
 if _BASE not in sys.path:
     sys.path.insert(0, _BASE)
 
-_VALID_STATUS = ("OK", "WARN", "FAIL")
+
+def _check_version():
+    import defaults
+    v = defaults.APP_VERSION
+    if defaults.APP_TITLE != defaults.APP_NAME + " " + v:
+        return "FAIL", "APP_TITLE 与 APP_NAME+APP_VERSION 不自洽"
+    return "OK", "版本真源 %s（APP_TITLE 自洽）" % v
 
 
-def _order_from_filename(fn):
-    """从 <数字>_<名>.py 前缀取序号；无前缀取 0（与 plugins.py 同哲学）。"""
-    head, sep, tail = fn.partition("_")
-    return int(head) if sep and head.isdigit() else 0
+def _check_config():
+    from core.config import RUNTIME_FILE
+    if os.path.exists(RUNTIME_FILE):
+        return "OK", "配置真源存在：%s" % RUNTIME_FILE
+    return "WARN", "配置真源缺失（将用静态默认）：%s" % RUNTIME_FILE
 
 
-def _name_from_filename(fn):
-    """01_version.py -> version。"""
-    base = fn[:-3] if fn.endswith(".py") else fn
-    head, sep, tail = base.partition("_")
-    return tail if sep and head.isdigit() else base
+def _check_credential():
+    import wbcredential
+    path = wbcredential.AUTH_FILE
+    if not os.path.exists(path):
+        return "WARN", "凭据文件不存在（未登录）：%s" % path
+    size = os.path.getsize(path)
+    if size == 0:
+        return "FAIL", "凭据文件为空（0 字节）：%s" % path
+    return "OK", "凭据文件存在（%d 字节，未解密）" % size
 
 
-def discover(checks_dir=None):
-    """返回按序号排序的 [(name, path)]；目录缺失/为空返回空列表。"""
-    d = checks_dir or _CHECKS
-    if not os.path.isdir(d):
-        return []
-    files = [f for f in os.listdir(d)
-             if f.endswith(".py") and not f.startswith("_")]
-    files.sort(key=lambda f: (_order_from_filename(f), f))
-    return [(_name_from_filename(f), os.path.join(d, f)) for f in files]
+def _check_token():
+    from core.config import _read_cfg, _token_expiry_info
+    deadline, remain = _token_expiry_info(_read_cfg())
+    if deadline is None:
+        return "WARN", "无令牌有效期信息（expiresAt 缺失）"
+    days = float(remain) if remain is not None else 0.0
+    if days <= 0:
+        return "WARN", "令牌已到期：%s" % deadline
+    return "OK", "令牌到期 %s（剩余 %.1f 天）" % (deadline, days)
 
 
-def run_check(path):
-    """加载单个检测脚本并调 check() -> (status, detail)。
+def _check_plugins():
+    pdir = os.path.join(_BASE, "plugins")
+    if not os.path.isdir(pdir):
+        return "FAIL", "插件目录不存在：%s" % pdir
+    names = sorted(f[:-3] for f in os.listdir(pdir)
+                   if f.endswith(".py") and not f.startswith("_"))
+    return "OK", "插件 %d 个：%s" % (len(names), "、".join(names))
 
-    契约不符/导入异常统一返回 ("ERROR", 说明)，不抛出（fail-soft）。
-    """
-    try:
-        ns = runpy.run_path(path)
-        check = ns.get("check")
-        if not callable(check):
-            return "ERROR", "缺少 check() 可调用符号"
-        result = check()
-        if not (isinstance(result, tuple) and len(result) == 2):
-            return "ERROR", "check() 须返回 (status, detail) 二元组"
-        status, detail = result
-        if status not in _VALID_STATUS:
-            return "ERROR", "非法 status %r（须 OK/WARN/FAIL）" % (status,)
-        return status, str(detail)
-    except Exception as e:
-        return "ERROR", "%s: %s" % (type(e).__name__, e)
+
+def _check_env():
+    keys = sorted(k for k in os.environ if k.startswith("WB_CHECKIN_"))
+    if not keys:
+        return "OK", "无 WB_CHECKIN_* 覆盖（全用默认）"
+    return "OK", "env 覆盖 %d 项：%s" % (len(keys), "、".join(keys))
+
+
+CHECKS = [
+    ("version", _check_version),
+    ("config", _check_config),
+    ("credential", _check_credential),
+    ("token", _check_token),
+    ("plugins", _check_plugins),
+    ("env", _check_env),
+]
 
 
 def main():
-    items = discover()
-    if not items:
-        print("[doctor] ERROR 无检测项（doctor_checks/ 缺失或为空）")
-        return 1
     failed = False
-    for name, path in items:
-        status, detail = run_check(path)
+    for name, fn in CHECKS:
+        try:
+            status, detail = fn()
+        except Exception as e:
+            status, detail = "ERROR", "%s: %s" % (type(e).__name__, e)
         print("[doctor] %-5s %s: %s" % (status, name, detail))
         if status in ("FAIL", "ERROR"):
             failed = True
