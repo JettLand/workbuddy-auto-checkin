@@ -91,7 +91,7 @@ share-build/             分享版构筑器（build.py + BUILD.md）
 2. **冻结 exe 只冻结 boot.py**：外置脚本新增 import 必须在 `build.py` 的 `HIDDEN` 或 `boot.py` 直接导入集合内，否则 exe 态 `ModuleNotFoundError` 被无控制台静默吞。改 boot.py／依赖集合才需重打包；改外置 `.py`／config 直接生效。
 3. **入口直接 import 的外置模块须显式 `sys.path.insert(0, <脚本目录>)`**——`runpy.run_path` 不自动加脚本目录。
 4. **推送由阁主手动**；AI 只 commit。
-5. **版本迭代三处同步**：README、CHANGELOG、项目记忆；以代码为单一真相源，改后 grep 旧表述清零。
+5. **版本迭代两处同步**：README、CHANGELOG；以 `defaults.APP_VERSION` 为单一真源（机检 R16 锁定），改后 grep 旧表述清零。项目记忆不硬编版本号、不参与同步——查版本读真源与 CHANGELOG，不在记忆写死。
 
 ## 已知边界
 

@@ -443,6 +443,30 @@ class TestModularity(unittest.TestCase):
             self.assertIn(sym, _src(os.path.join(HOST, f)),
                           "%s 须引用 %s" % (f, sym))
 
+    def test_r16_version_sync(self):
+        """R16：版本号两处同步——defaults.APP_VERSION 为真源，README/CHANGELOG 单向比对。
+
+        项目记忆不纳入同步、不硬编版本号（阁主裁定），故断言范围仅 README/CHANGELOG。
+        """
+        import defaults
+        repo = os.path.dirname(HOST)
+        ver = defaults.APP_VERSION
+        self.assertRegex(ver, r"^v\d+\.\d+\.\d+$", "APP_VERSION 须为 vX.Y.Z")
+
+        with open(os.path.join(repo, "README.md"), encoding="utf-8") as f:
+            readme = f.read()
+        m = re.search(r"^- 版本 \*\*(v\d+\.\d+\.\d+)\*\*", readme, re.M)
+        self.assertIsNotNone(m, "README 缺 '- 版本 **vX.Y.Z**' 锚点行")
+        self.assertEqual(m.group(1), ver,
+                         "README 版本 %s != APP_VERSION %s" % (m.group(1), ver))
+
+        with open(os.path.join(repo, "CHANGELOG.md"), encoding="utf-8") as f:
+            changelog = f.read()
+        m = re.search(r"^## (v\d+\.\d+\.\d+)", changelog, re.M)
+        self.assertIsNotNone(m, "CHANGELOG 缺最新 '## vX.Y.Z' 标题")
+        self.assertEqual(m.group(1), ver,
+                         "CHANGELOG 最新版本 %s != APP_VERSION %s" % (m.group(1), ver))
+
     def test_r14_entry_import_symbols_exist(self):
         """R14（v4.0.0 冒烟回归）：薄入口从 gui/core import 的符号须真实存在。
 
