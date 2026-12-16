@@ -1,11 +1,14 @@
 # -*- coding: utf-8 -*-
-"""临时诊断插件：把存疑字段的接口回参采样到独立日志 field_probe.log。
+"""临时诊断插件：把仍存疑字段的接口回参采样到独立日志 field_probe.log。
 
 由 payload._load_plugins() 自动发现（role=normal，默认启用、同日间隔≥6 小时、跨日立即采样）。
 底座符号 get/post 由 payload 注入；logutil/wbcredential 直接 import。
 不含写接口：连登兑换到账四键由 growth 的 RAW 日志记录，本插件不触发兑换。
 
-定案完成后删除本文件即完全移除，不残留钩子。
+白名单只采三类：仍存疑项（next_tier 配对、is_streak_day 触发周期）、判据边界
+（active 赛季开关）、本机口径待观察字段（checkin_dates／week_* 本机恒空或恒 0、
+与公开实测不一致）。其余已实证字段不再采样；各接口仍做新键名监控，用于发现
+服务端新增字段。定案完成后删除本文件即完全移除，不残留钩子。
 """
 from core.plugin_spec import PluginSpec
 
@@ -16,7 +19,7 @@ SPEC = PluginSpec(
     provides=frozenset(), requires=frozenset({"cfg"}),
     phase="normal",
     hooks={},
-    desc="临时：存疑字段白名单采样到独立日志（同日≥6 小时，跨日立即）",
+    desc="临时：存疑与待观察字段白名单采样（next_tier 配对、is_streak_day 触发周期、active 赛季、checkin_dates/week_* 口径；同日≥6 小时，跨日立即）",
 )
 import datetime
 import json
@@ -30,20 +33,21 @@ _REDACT_KEYS = ("token", "refresh", "secret", "password", "uin", "phone", "email
 _KNOWN_KEYS = {}                  # name -> set(叶子键路径)；首采建基线，后续只报新增
 _BASELINES_LOADED = False         # 进程内只从日志恢复一次基线，之后用内存态
 
-# 白名单：只采存疑字段 + 判读所需的最小交叉锚点；路径按点号展开为扁平键。
+# 白名单：仅采存疑项、判据边界与本机口径待观察字段；其余已实证字段不再采样。
+# 路径按点号展开为扁平键；新键名监控独立于本白名单，仍覆盖各接口全部叶子键。
 _FIELDS = {
     "streak": (
-        "streak.days", "streak.month_total_days", "streak.month_consumed_days",
         "streak.next_tier", "streak.next_tier_remaining",
-        "redemption_status.tier_7d_status", "redemption_status.tier_14d_status",
-        "redemption_status.tier_28d_status", "redemption_status.remaining_days",
+        "redemption_status.remaining_days",
     ),
-    "heatmap": ("today.date", "today.score", "today.is_active"),
 }
 _STATUS_FIELDS = (
-    "today_checked_in", "today_credit", "streak_days", "total_credits",
+    # 存疑：连签奖励触发周期
     "is_streak_day", "next_streak_day", "streak_bonus_days", "streak_bonus_credit",
-    "week_checkin_days", "week_progress", "checkin_dates",
+    # 判据边界：赛季开关（active=false 为非签到赛季）
+    "active",
+    # 本机口径待观察：本机恒空/恒 0，与公开实测（非空日期列表、周签到进度）不一致
+    "checkin_dates", "week_checkin_days", "week_progress",
 )
 
 
@@ -120,24 +124,10 @@ def _snap(name, code, text):
         return
     if name in _FIELDS:
         picked = {p: _dig(data, p) for p in _FIELDS[name]}
-        if name == "heatmap":
-            cells = data.get("cells")
-            picked["score_gt0_days"] = sum(
-                1 for c in cells if isinstance(c, dict) and (c.get("score") or 0) > 0
-            ) if isinstance(cells, list) else None
-            picked["recent3"] = [
-                {k: c.get(k) for k in ("date", "score")} for c in cells[-3:]
-            ] if isinstance(cells, list) else None
     elif name.endswith("checkin-activity-status"):
         picked = {p: _dig(data, p) for p in _STATUS_FIELDS}
-    elif name.endswith("checkin-status"):
-        picked = {"all_zero": all(
-            v in (None, 0, False, "") for v in
-            (_dig(data, p) for p in ("today_checked_in", "today_credit",
-                                     "streak_days", "total_credits"))
-        )}
     else:
-        picked = {"unhandled": True}
+        picked = {"new_keys_only": True}  # 白名单外接口只做新键名监控、不采值
     # 新键名告警：进程内首次采样从日志恢复基线（重启不丢），首采无基线则建基线静默。
     # 基线变化时落盘一行（取最后一条恢复），只在增删键时写，不制造每采噪音。
     if not _BASELINES_LOADED:
@@ -179,7 +169,7 @@ def _read_last_sample():
 
 
 def _field_probe_tick(cfg):
-    """同日间隔≥6 小时、跨日立即采样（跨进程）：只读采 streak / heatmap / 两个签到状态端点。"""
+    """同日间隔≥6 小时、跨日立即采样（跨进程）：streak 采配对三字段、status 采触发周期／赛季／口径待观察字段，heatmap 与 checkin-status 仅做新键名监控。"""
     now = datetime.datetime.now()
     last = _read_last_sample()
     # 跨日（含跨进程重启后的旧日志）无视 6h 限制立即采；仅同一自然日内守 ≥6h。
