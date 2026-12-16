@@ -29,7 +29,7 @@ class TestShareBuild(unittest.TestCase):
         cls.b = _load_builder()
 
     def test_T1_白名单精确性(self):
-        """PY_FILES 含且仅含第5章白名单：5 顶层 + core 8 + gui 9 + plugins 3 = 25。"""
+        """PY_FILES 由构筑器动态发现插件：5 顶层 + core 8 + gui 9 + plugins 4 = 26。"""
         py = set(self.b.PY_FILES)
         expect = {
             "tray_host.py", "payload.py", "logutil.py", "wbcredential.py", "defaults.py",
@@ -37,10 +37,26 @@ class TestShareBuild(unittest.TestCase):
                                     "daemon.py", "orchestrator.py", "plugins.py", "plugin_spec.py")),
             *("gui/" + n for n in ("__init__.py", "state.py", "win32.py", "settings.py",
                                    "logview.py", "search.py", "tray.py", "layout.py", "bootstrap.py")),
-            "plugins/01_renewal.py", "plugins/03_checkin.py", "plugins/04_growth.py",
+            "plugins/01_renewal.py", "plugins/03_checkin.py",
+            "plugins/04_growth.py", "plugins/05_buddy_box.py",
         }
         self.assertEqual(py, expect, "白名单与期望不符（多/少文件？）")
-        self.assertEqual(len(py), 25, "白名单总数应为 25")
+        self.assertEqual(len(py), 26, "白名单总数应为 26")
+
+    def test_T1b_插件动态发现(self):
+        """_discover_plugins 排除 field_probe、纳入 buddy_box、按序号升序。"""
+        self.assertEqual(
+            [(o, m, src) for o, m, src in self.b._PLUGINS],
+            [(1, "renewal", "plugins/01_renewal.py"),
+             (3, "checkin", "plugins/03_checkin.py"),
+             (4, "growth", "plugins/04_growth.py"),
+             (5, "buddy_box", "plugins/05_buddy_box.py")])
+        # 静态化 new 串派生自发现结果，不含任何写死的插件名/序号
+        join_new = [new for _, old, new, _ in self.b.PATCH_RULES
+                    if "import plugins." in new and old.startswith("from .plugin_spec")]
+        self.assertEqual(len(join_new), 1)
+        self.assertIn("plugins.buddy_box", join_new[0])
+        self.assertNotIn("plugins.field_probe", join_new[0])
 
     def test_T2_排除开发测试脚本(self):
         """boot/build/field_probe/tests 不得进入白名单。"""
@@ -110,6 +126,9 @@ class TestShareBuild(unittest.TestCase):
             self.assertTrue(os.path.isfile(os.path.join(self.b.WORK, "secure_boot.py")))
             self.assertTrue(os.path.isfile(os.path.join(self.b.WORK, "plugins", "__init__.py")))
             self.assertFalse(os.path.exists(os.path.join(self.b.WORK, "field_probe.py")))
+            # 动态发现纳入 buddy_box：落盘应有剥离前缀的 buddy_box.py
+            self.assertTrue(os.path.isfile(os.path.join(self.b.WORK, "plugins", "buddy_box.py")),
+                            "buddy_box 应被动态发现并纳入分享版")
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 

@@ -17,10 +17,10 @@
 
 1. 新建 `secure_boot.py` 静态 `import tray_host` 替代 boot 的 runpy 与外置文件校验；入口先把 `.work/` 根加入 `sys.path` 使 `core`/`gui`/`plugins` 包可被定位。
 2. `gui/bootstrap._payload` 的 runpy → 静态 `import payload` + 托盘三符号（`_tray_notify`/`_tray_balloon`/`_cfg_wake`）属性注入；符号先在 payload globals 就位，其顶层转发循环再送往 core 消费模块（等价 runpy 的 `init_globals` 语义）。
-3. `core/plugins._discover_plugins` 的 runpy → 顶层静态 `import plugins.renewal/checkin/growth`（3 插件，**排除 02_field_probe 临时诊断插件**）+ 逐模块 `setattr` 注入 13 底座符号 + `vars(mod)` 取 ns；保留 `SPEC` typed 校验、重名检查、`depends_on` 拓扑、能力校验、hook 解析逐字不变。插件启动序号真源为主仓文件名 `<数字>_` 前缀（`_discover_plugins._order_from_filename` 解析，主仓 `SPEC` 已无 order 字段）；静态版落盘名剥离前缀，`sync` 时按 import 顺序补虚拟机文件名喂给同一解析函数，故静态版三插件 order 仍为 1/3/4（对应主仓 `01_renewal`／`03_checkin`／`04_growth`；`depends_on` 链已全序，order 仅 tie-break）。
+3. `core/plugins._discover_plugins` 的 runpy → 顶层静态 import 插件模块 + 逐模块 `setattr` 注入 13 底座符号 + `vars(mod)` 取 ns；保留 `SPEC` typed 校验、重名检查、`depends_on` 拓扑、能力校验、hook 解析逐字不变。**插件模块由构筑器 `build.py` 的 `_discover_plugins()` 在模块加载期动态扫描 `host/plugins/*.py` 得出**（匹配 `<数字>_<名>.py`、排除 `field_probe`、按序号升序），据此生成静态 import 行、模块 tuple 与虚拟序号 tuple——**构筑器零硬编码插件名/序号，增删插件或改序号时本文件零改动**；无 `<数字>_` 结构的插件文件 fail-closed 报停，避免漏采。插件启动序号真源为主仓文件名 `<数字>_` 前缀（主仓 `_order_from_filename` 解析，主仓 `SPEC` 已无 order 字段）；静态版落盘名剥离前缀，`sync`/`patch` 按发现顺序补虚拟机文件名喂给同一解析函数，故静态版四插件 order 为 1/3/4/5（`renewal/checkin/growth/buddy_box`；`depends_on` 链已全序，order 仅 tie-break）。
 4. 路径基准：`core/config`、`core/plugins`、`logutil`、`payload`、`gui/win32` 五处的 `__file__`/`sys.executable` 改为 `WB_SECURE_BASE or sys.argv[0]` 目录（onefile 下 `sys.executable` 是临时解压目录、`sys.argv[0]` 才是原 exe）。`config.json` 已删除，静态种子在 `defaults.DEFAULT_CONFIG`（代码内），运行时设置落 `state/runtime.json`。
 
-**精确编译白名单**（`PY_FILES`，共 25 文件）：顶层 5（`tray_host/payload/logutil/wbcredential/defaults`）+ `core/` 8（含非空 `__init__.py`）+ `gui/` 9（含非空 `__init__.py`）+ `plugins/` 3（源名 `01_renewal/03_checkin/04_growth`，`sync` 落盘剥离前缀为 `renewal/checkin/growth` 供静态 import）。**排除**：`boot.py`（secure_boot 替代）、`build.py`（开发期构筑器）、`plugins/02_field_probe.py`（临时诊断）、`tests/`、`logs/`、`state/`、`*.exe`（仅图标源）。
+**编译白名单**（`PY_FILES`，当前 26 文件）：顶层 5（`tray_host/payload/logutil/wbcredential/defaults`）+ `core/` 8（含非空 `__init__.py`）+ `gui/` 9（含非空 `__init__.py`）+ `plugins/` N（N 由 `_discover_plugins()` 动态发现、当前 4：`01_renewal/03_checkin/04_growth/05_buddy_box`，`sync` 落盘剥离前缀供静态 import；增删插件自动跟随）。**排除**：`boot.py`（secure_boot 替代）、`build.py`（开发期构筑器）、`plugins/*_field_probe.py`（临时诊断）、`tests/`、`logs/`、`state/`、`*.exe`（仅图标源）。
 
 ## 三、目录结构与数据流向
 
@@ -61,9 +61,9 @@ PY="C:/Users/admin/.workbuddy/binaries/python/envs/default/Scripts/python.exe"
 
 ## 六、验证状态与边界
 
-- 机检 `host/tests/test_share_build.py` 6 项：白名单精确性、排除开发测试脚本、包标记处理、锚点真源命中、无 config 依赖、临时目录跑 sync+patch 验证 runpy 清零；全套 discover 绿。
+- 机检 `host/tests/test_share_build.py` 7 项：白名单精确性、插件动态发现（排除 field_probe／纳入 buddy_box／import 串无硬编码）、排除开发测试脚本、包标记处理、锚点真源命中、无 config 依赖、临时目录跑 sync+patch 验证 runpy 清零与 buddy_box 落盘；全套 discover 绿。
 - fail-closed：`patch` 11 处锚点全命中、任何缺失/次数不符即停；patch 后扫描参与编译模块无 `runpy.run_path` 残留。
-- 源码态结构探针：stub 替换凭证依赖后 import patch 后 `core.plugins`，确认 `PLUGIN_GRAPH` 产出 3 插件 / 4 tick、拓扑正确、13 底座符号注入（含 `RETRY_MAX`）——证明静态化非空壳。
+- 源码态结构探针：stub 替换凭证依赖后 import patch 后 `core.plugins`，确认 `PLUGIN_GRAPH` 产出 4 插件（含 buddy_box）、拓扑正确、13 底座符号注入（含 `RETRY_MAX`）——证明静态化非空壳。
 - 编译：`verify PASS` 后 exe 落 `dist/wb-checkin-bate.exe`（PE 头 `4d5a`）；隔离冒烟（空凭证 + `api_base` 不可达 + `WB_SECURE_BASE` 隔离）确认 `daemon.log` 出现 `daemon started` → 守卫链 → `next run at`，无真实签到/续期请求。
 - **仍未验证的边界**：反编译抵抗度、跨机搬迁（换机器后凭证发现路径）——需与目标环境实测。
 

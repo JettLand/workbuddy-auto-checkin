@@ -4,6 +4,15 @@
 
 ---
 
+## v4.0.4（2026-12-16）
+
+**分享版构筑器改动态插件发现 + 纳入 buddy_box**
+
+- **诉求**：阁主指出构筑器不应硬编码插件名与序号，应动态匹配；`*_field_probe.py` 继续排除，`*_buddy_box.py` 纳入分享版。
+- **改动**：`share-build/build.py` 新增 `_discover_plugins()`（模块加载期扫 `host/plugins/*.py`，匹配 `<数字>_<名>.py`、排除 `field_probe`、按序号升序、无前缀 fail-closed），其结果驱动 `PY_FILES` 插件段、静态 import 行、模块 tuple 与虚拟序号 tuple；构筑器零硬编码插件名/序号，增删插件或改序时构筑器零改动。静态版插件由 3→4（纳入 `buddy_box`，order 1/3/4/5）。
+- **边界**：补丁号（`_discover_plugins` 仅换插件清单来源，业务判据与 patch 锚点零改；buddy_box 依赖 log/get/post/_resp_data/wbcredential 均在静态注入集与顶层依赖内）；README/BUILD.md 口径同步为动态发现。
+- **验证**：py_compile 全绿；机检 20/20 + 7/7（新增 T1b 动态发现断言、T6 buddy_box 落盘断言）；静态版真实出图 4 插件 order=1/3/4/5；构筑器 sync 27 文件、11 patch 各命中 1 次零 fail-closed。
+
 ## v4.0.3（2026-12-16）
 
 **插件序号改为连续编号 01~05**

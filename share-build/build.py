@@ -39,7 +39,44 @@ BUILD = os.path.join(PRODUCT, "build")
 DIST = os.path.join(PRODUCT, "dist")
 MANIFEST = os.path.join(PRODUCT, "manifest.sha256")
 
-# 精确编译白名单（分享版运行必需，逐文件枚举；开发/测试脚本一律排除）
+
+def _die(msg):
+    print("[FAIL] " + msg)
+    raise SystemExit(1)
+
+
+def _discover_plugins():
+    """扫描 host/plugins/ 下 <数字>_<名>.py，按序号升序返回 [(order, modname, src)]。
+
+    排除 <数字>_field_probe.py（临时诊断插件，不入分享版）；无 <数字>_ 结构
+    的 .py 一律 fail-closed，避免静态 import 漏采。序号即主仓启动序，构筑器
+    不硬编码任何插件名或序号——插件增删／改序时本文件零改动。
+    """
+    pdir = os.path.join(MAIN_HOST, "plugins")
+    if not os.path.isdir(pdir):
+        _die("主仓 plugins 目录不存在：" + pdir)
+    found = []
+    for fn in sorted(os.listdir(pdir)):
+        if not fn.endswith(".py") or fn == "__init__.py":
+            continue
+        head, sep, tail = fn[:-3].partition("_")
+        if not sep or not head.isdigit() or not tail:
+            _die("插件文件名缺 <数字>_<名> 结构（无法静态定序）：" + fn)
+        modname = tail
+        if modname == "field_probe":          # 临时诊断插件，不入分享版
+            continue
+        found.append((int(head), modname, "plugins/" + fn))
+    found.sort(key=lambda x: (x[0], x[1]))
+    return found
+
+
+_PLUGINS = _discover_plugins()               # [(order, modname, src_name)]，按序号升序
+# 静态化②③的 new 串由发现结果拼接：插件增删／改序时构筑器零改动。
+_STATIC_IMPORTS = "import " + ", ".join("plugins." + m for _, m, _ in _PLUGINS)
+_STATIC_MOD_TUPLE = "(" + ", ".join("plugins." + m for _, m, _ in _PLUGINS) + ")"
+_STATIC_ORDER_TUPLE = "(" + ", ".join(str(o) for o, _, _ in _PLUGINS) + ")"
+
+# 精确编译白名单（分享版运行必需；plugins 段由 _discover_plugins 动态生成，开发/测试脚本排除）
 PY_FILES = (
     # 顶层 5（boot.py 由 secure_boot 替代、build.py 为开发期工具，均不入）
     "tray_host.py", "payload.py", "logutil.py", "wbcredential.py", "defaults.py",
@@ -49,8 +86,8 @@ PY_FILES = (
     # gui/ 9（含非空 __init__.py）
     "gui/__init__.py", "gui/state.py", "gui/win32.py", "gui/settings.py",
     "gui/logview.py", "gui/search.py", "gui/tray.py", "gui/layout.py", "gui/bootstrap.py",
-    # plugins/ 3（02_field_probe.py 为临时诊断插件，不入分享版；源名带数字前缀）
-    "plugins/01_renewal.py", "plugins/03_checkin.py", "plugins/04_growth.py",
+    # plugins/：动态发现（源码 plugins/*.py 排除 field_probe，按序号升序）
+    *tuple(src for _, _, src in _PLUGINS),
 )
 PLUGIN_INIT = "__init__.py"
 
@@ -126,14 +163,15 @@ PATCH_RULES = (
      '    payload._cfg_wake = _state["cfg_wake"]\n'
      '    payload.main()',
      1),
-    # 静态化②：core/plugins 顶层 import 三插件模块，使 Nuitka 静态可见。
+    # 静态化②：core/plugins 顶层 import 插件模块，使 Nuitka 静态可见（模块名动态发现）。
     ("core/plugins.py",
      'from .plugin_spec import PluginSpec, effective_phase, make_ctx\n',
      'from .plugin_spec import PluginSpec, effective_phase, make_ctx\n'
-     'import plugins.renewal, plugins.checkin, plugins.growth  # 静态化：Nuitka 可见（3 插件，排除 field_probe）\n',
+     + _STATIC_IMPORTS + '  # 静态化：Nuitka 可见（动态发现 %d 插件，排除 field_probe）\n' % len(_PLUGINS),
      1),
     # 静态化③：_discover_plugins 遍历已导入模块对象，属性注入等价 init_globals。
     # 保留 SPEC(typed) 校验 / 重名检查 / depends_on 拓扑 / 能力校验 / hook 解析逐字不变。
+    # 模块 tuple 与虚拟序号 tuple 均由 _PLUGINS 派生（序号＝主仓文件名前缀）。
     ("core/plugins.py",
      '    for fn in sorted(os.listdir(plugins_dir)):\n'
      '        if not fn.endswith(".py"):\n'
@@ -146,8 +184,8 @@ PATCH_RULES = (
      '            continue\n',
      '    # 静态化：遍历顶层已 import 的插件模块对象，属性注入等价 init_globals。\n'
      '    # 文件名前缀已从落盘剥离，这里按 import 顺序补虚拟前缀喂给 _order_from_filename。\n'
-     '    for _idx, _mod in enumerate((plugins.renewal, plugins.checkin, plugins.growth)):\n'
-     '        fn = "%d_%s.py" % ((1, 3, 4)[_idx], _mod.__name__.rsplit(".", 1)[-1])\n'
+     '    for _idx, _mod in enumerate(' + _STATIC_MOD_TUPLE + '):\n'
+     '        fn = "%d_%s.py" % (' + _STATIC_ORDER_TUPLE + '[_idx], _mod.__name__.rsplit(".", 1)[-1])\n'
      '        for _k, _v in injected.items():\n'
      '            setattr(_mod, _k, _v)\n'
      '        ns = vars(_mod)\n',
@@ -217,11 +255,6 @@ def _sha256(path):
         for chunk in iter(lambda: f.read(65536), b""):
             h.update(chunk)
     return h.hexdigest()
-
-
-def _die(msg):
-    print("[FAIL] " + msg)
-    raise SystemExit(1)
 
 
 def stage_sync():

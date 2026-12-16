@@ -2,7 +2,7 @@
 
 > Windows 下 WorkBuddy 每日积分签到的独立后台常驻程序，不依赖客户端运行、不内置签到、不用自动化任务。
 
-- 版本 **v4.0.3** · 许可 **MIT** · 平台 Windows 10 / 11
+- 版本 **v4.0.4** · 许可 **MIT** · 平台 Windows 10 / 11
 - 接口字段语义、判据与取值见同目录 [`WorkBuddy接口字段速查表.md`](WorkBuddy接口字段速查表.md)，本文不重复。
 
 ---
@@ -83,7 +83,7 @@ share-build/             分享版构筑器（build.py + BUILD.md）
 
 ## 分享版构筑（share-build）
 
-对外分享用加密版 exe 的构筑器入库于 `share-build/`（`build.py` + `BUILD.md`），产物落平级 `checkin-secure-build/`（**不入源码库**）。v4.0.1 起直取源码真源：`sync` 按精确白名单（顶层 5 + `core/` 8 + `gui/` 9 + `plugins/` 3，排除 `tests/`、`02_field_probe.py`、`build.py`、`boot.py`）从 `host/` 拉到产物目录 `.work/` 中间态（每次清空），`patch` 静态化（runpy→静态 import、路径基准改 exe 目录、零 config.json），`nuitka` 编译后 `verify`。主仓源码零改动；改到 patch 锚点行时 fail-closed 报停并提示更新 `PATCH_RULES`。详见 `share-build/BUILD.md`。
+对外分享用加密版 exe 的构筑器入库于 `share-build/`（`build.py` + `BUILD.md`），产物落平级 `checkin-secure-build/`（**不入源码库**）。v4.0.1 起直取源码真源：`sync` 按白名单（顶层 5 + `core/` 8 + `gui/` 9 + `plugins/` 动态发现，排除 `tests/`、`*_field_probe.py`、`build.py`、`boot.py`）从 `host/` 拉到产物目录 `.work/` 中间态（每次清空），`patch` 静态化（runpy→静态 import、路径基准改 exe 目录、零 config.json），`nuitka` 编译后 `verify`。主仓源码零改动；改到 patch 锚点行时 fail-closed 报停并提示更新 `PATCH_RULES`。详见 `share-build/BUILD.md`。
 
 ## agent 操作契约（红线）
 
