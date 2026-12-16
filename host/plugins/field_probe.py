@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """临时诊断插件：把存疑字段的接口回参采样到独立日志 field_probe.log。
 
-由 payload._load_plugins() 自动发现（role=normal，默认启用、间隔≥6 小时）。
+由 payload._load_plugins() 自动发现（role=normal，默认启用、同日间隔≥6 小时、跨日立即采样）。
 底座符号 get/post 由 payload 注入；logutil/wbcredential 直接 import。
 不含写接口：连登兑换到账四键由 growth 的 RAW 日志记录，本插件不触发兑换。
 
@@ -16,7 +16,7 @@ SPEC = PluginSpec(
     provides=frozenset(), requires=frozenset({"cfg"}),
     phase="normal",
     hooks={},
-    desc="临时：存疑字段白名单采样到独立日志（间隔≥6 小时）",
+    desc="临时：存疑字段白名单采样到独立日志（同日≥6 小时，跨日立即）",
 )
 import datetime
 import json
@@ -25,7 +25,7 @@ import logutil
 import wbcredential
 
 _LOG = "field_probe"
-_SAMPLE_MIN_SECONDS = 6 * 3600    # 两次采样最小间隔
+_SAMPLE_MIN_SECONDS = 6 * 3600    # 同一自然日内两次采样最小间隔（跨日不受此限，立即采）
 _REDACT_KEYS = ("token", "refresh", "secret", "password", "uin", "phone", "email")
 _KNOWN_KEYS = {}                  # name -> set(叶子键路径)；首采建基线，后续只报新增
 _BASELINES_LOADED = False         # 进程内只从日志恢复一次基线，之后用内存态
@@ -179,10 +179,12 @@ def _read_last_sample():
 
 
 def _field_probe_tick(cfg):
-    """间隔≥6 小时（跨进程）：只读采 streak / heatmap / 两个签到状态端点。"""
+    """同日间隔≥6 小时、跨日立即采样（跨进程）：只读采 streak / heatmap / 两个签到状态端点。"""
     now = datetime.datetime.now()
     last = _read_last_sample()
-    if last is not None and (now - last).total_seconds() < _SAMPLE_MIN_SECONDS:
+    # 跨日（含跨进程重启后的旧日志）无视 6h 限制立即采；仅同一自然日内守 ≥6h。
+    if (last is not None and last.date() == now.date()
+            and (now - last).total_seconds() < _SAMPLE_MIN_SECONDS):
         return
     try:
         identity = wbcredential.get_identity()
