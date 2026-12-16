@@ -81,7 +81,8 @@ def _activity_fetch(cfg, token, uid, domain, paths, timeout=15, full=False):
     base = cfg["api_base"].rstrip("/")
     headers = cfg.get("auth_headers")
     for path in paths:
-        code, text = get(base + path, token, uid, domain, headers, timeout)
+        code, text = get(base + path, token, uid, domain, headers, timeout,
+                         retries=2, backoff=0.5)
         if code == 200:
             d = _resp_data(text)
             if full:

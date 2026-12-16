@@ -2,6 +2,7 @@
 """从 payload.py 拆分：HTTP 客户端。"""
 
 import json
+import time
 import urllib.error
 import urllib.request
 
@@ -59,10 +60,13 @@ def _resp_data(text):
     except Exception:
         return {}
 
-def get(url, token, uid, domain, headers, timeout=15):
+def get(url, token, uid, domain, headers, timeout=15, retries=0, backoff=0.0):
     """GET 变体（活跃度取数）：与 post() 同鉴权头，无 body。
 
     code 语义与 post() 一致——200 正常、HTTP 错码原样、网络错 0。
+    retries/backoff 仅对网络错（except Exception，code==0）生效：失败后等
+    backoff 秒重试至多 retries 次；HTTPError（含 4xx/5xx）与成功立即返回，
+    不重试。默认 retries=0 与改前行为逐字一致。仅用于只读探测，写操作禁用。
     """
     req = urllib.request.Request(url, method="GET")
     req.add_header("Authorization", "Bearer " + token)
@@ -72,12 +76,15 @@ def get(url, token, uid, domain, headers, timeout=15):
     for name, value in (headers or {}).items():
         if name.lower() not in ("content-type", "x-domain"):
             req.add_header(name, value)
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
-            return r.getcode(), r.read().decode("utf-8", "replace")
-    except urllib.error.HTTPError as e:
-        return e.code, e.read().decode("utf-8", "replace")
-    except Exception as e:
-        return 0, "ERR:" + str(e)
+    for attempt in range(retries + 1):
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                return r.getcode(), r.read().decode("utf-8", "replace")
+        except urllib.error.HTTPError as e:
+            return e.code, e.read().decode("utf-8", "replace")
+        except Exception as e:
+            if attempt >= retries:
+                return 0, "ERR:" + str(e)
+            time.sleep(backoff)
 
 __all__ = ["post", "get", "post_stream", "_resp_data"]
