@@ -34,6 +34,7 @@ DEFAULT_CONFIG = {
     "checkin_enabled": True,
     "activation_enabled": True,
     "settle_enabled": True,
+    "buddy_box_enabled": True,
     "host_verbose": False,
     "activity_paths": [
         "/activity/growth/heatmap",

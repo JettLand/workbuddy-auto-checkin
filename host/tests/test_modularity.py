@@ -138,19 +138,20 @@ class TestModularity(unittest.TestCase):
         # 时点无 1 秒漂移（显式传入固定时点，与用户配置无关）
         t = C.next_run_at({"checkin_time": "01:23"})
         self.assertEqual((t.hour, t.minute, t.second, t.microsecond), (1, 23, 0, 0))
-        # 拓扑：5 tick / 4 插件（D6：从执行图摊平，PLUGINS 兼容视图已退役）
+        # 拓扑：6 tick / 5 插件（D6：从执行图摊平，PLUGINS 兼容视图已退役）
         P._init()
         self.assertFalse(hasattr(P, "PLUGINS"), "PLUGINS 兼容视图应退役（D6）")
         flat = [(fn, sw, node["role"], node["module"])
                 for node in P.PLUGIN_GRAPH for fn, sw in node["ticks"]]
         roles = [r for _, _, r, _ in flat]
-        self.assertEqual(roles, ["guard", "primary", "normal", "normal", "normal"])
+        self.assertEqual(roles, ["guard", "primary", "normal", "normal", "normal", "normal"])
         mods = []
         for _, _, _, m in flat:
             if m not in mods:
                 mods.append(m)
-        self.assertEqual(mods, ["renewal.py", "checkin.py", "growth.py", "field_probe.py"])
-        self.assertEqual(len(flat), 5)
+        self.assertEqual(mods, ["renewal.py", "checkin.py", "growth.py",
+                                "buddy_box.py", "field_probe.py"])
+        self.assertEqual(len(flat), 6)
         # 钩子来源（D8）：从执行图的 SPEC.hooks + node.hook_fns 取，非全局 getattr 探测
         checkin_node = next(n for n in P.PLUGIN_GRAPH if n["name"] == "checkin")
         self.assertEqual(checkin_node["spec"].hooks["ok"], "verify_checkin")
@@ -389,7 +390,7 @@ class TestModularity(unittest.TestCase):
         pdir = os.path.join(HOST, "plugins")
         self.assertTrue(os.path.isdir(pdir), "plugins/ 目录缺失")
         pys = sorted(f for f in os.listdir(pdir) if f.endswith(".py"))
-        self.assertEqual(pys, ["checkin.py", "field_probe.py",
+        self.assertEqual(pys, ["buddy_box.py", "checkin.py", "field_probe.py",
                                "growth.py", "renewal.py"],
                          "plugins/*.py 与 M7 已知插件集合不一致: %s" % pys)
 
