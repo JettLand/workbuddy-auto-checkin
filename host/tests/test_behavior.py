@@ -133,5 +133,19 @@ class HttpGetRetryTests(unittest.TestCase):
         self.assertEqual(u.call_count, 1)
 
 
+class EnvOverrideTests(unittest.TestCase):
+    """项目级 env 覆盖：子进程隔离验证 LOCALAPPDATA 覆盖派生 AUTH_FILE。"""
+
+    def test_localappdata_override(self):
+        code = ("import sys; sys.path.insert(0, %r); import wbcredential as w; "
+                "print(w.AUTH_FILE)" % HOST)
+        env = dict(os.environ, WB_CHECKIN_LOCALAPPDATA="Z:\\custom_local")
+        p = subprocess.run([sys.executable, "-c", code],
+                           capture_output=True, text=True, encoding="utf-8",
+                           env=env)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("Z:\\custom_local", p.stdout)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

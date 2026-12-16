@@ -11,7 +11,10 @@ import time
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 HOME = os.path.expanduser("~")
-LOCAL = os.environ.get("LOCALAPPDATA") or os.path.join(HOME, "AppData", "Local")
+# 项目级覆盖优先于系统 LOCALAPPDATA（凭据主路径 AUTH_FILE 由此派生）。
+LOCAL = (os.environ.get("WB_CHECKIN_LOCALAPPDATA")
+         or os.environ.get("LOCALAPPDATA")
+         or os.path.join(HOME, "AppData", "Local"))
 AUTH_FILE = os.path.join(LOCAL, "CodeBuddyExtension", "Data", "Public", "auth",
                          "workbuddy-desktop.info")
 CACHE_FILE = os.environ.get("WB_CHECKIN_KEYCACHE") or os.path.join(

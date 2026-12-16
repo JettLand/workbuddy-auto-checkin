@@ -36,7 +36,7 @@ doctor 的检测项在 `host/doctor_checks/`，按 `<数字>_<名>.py` 串行装
 
 配置两层：`host/defaults.py` 的 `DEFAULT_CONFIG`（唯一静态种子，入库，不可派生）→ `host/state/runtime.json`（运行时覆盖层，不入库，存图灵盾发现缓存与设置页写回）。读时种子起步、runtime 同名键覆盖；runtime 损坏/缺失自动跳过。所有写回一律进 runtime，绝不改静态种子。三个运行时派生键（`turing_addon_dir` / `turing_product_version` / `autostart_background`）不入种子。
 
-覆盖层路径可用 `WB_CHECKIN_RUNTIME` 覆盖（默认 `host/state/runtime.json`）；图灵扩展目录 `WB_CHECKIN_TURING_ADDON`、密钥缓存 `WB_CHECKIN_KEYCACHE` 亦可覆盖。令牌不落盘，落盘仅经 DPAPI 加密的 32 字节派生密钥。
+覆盖层路径可用 `WB_CHECKIN_RUNTIME` 覆盖（默认 `host/state/runtime.json`）；图灵扩展目录 `WB_CHECKIN_TURING_ADDON`、图灵 node 路径 `WB_CHECKIN_NODE`、密钥缓存 `WB_CHECKIN_KEYCACHE`、凭据主目录 `WB_CHECKIN_LOCALAPPDATA`（派生凭据文件路径，优先于系统 `LOCALAPPDATA`）亦可覆盖。令牌不落盘，落盘仅经 DPAPI 加密的 32 字节派生密钥。全部覆盖项可用 `python host/doctor.py` 的 `env` 项查看。
 
 入口与必需清单内联于冻结的 `boot.py`（`DEFAULT_ENTRY` / `DEFAULT_REQUIRED`），已不作为配置项；缺文件 fail-closed 退出 2，改引导清单须改 boot.py 并重打包。
 
