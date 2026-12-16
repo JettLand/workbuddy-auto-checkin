@@ -37,7 +37,7 @@ class TestShareBuild(unittest.TestCase):
                                     "daemon.py", "orchestrator.py", "plugins.py", "plugin_spec.py")),
             *("gui/" + n for n in ("__init__.py", "state.py", "win32.py", "settings.py",
                                    "logview.py", "search.py", "tray.py", "layout.py", "bootstrap.py")),
-            "plugins/10_renewal.py", "plugins/20_checkin.py", "plugins/30_growth.py",
+            "plugins/01_renewal.py", "plugins/03_checkin.py", "plugins/04_growth.py",
         }
         self.assertEqual(py, expect, "白名单与期望不符（多/少文件？）")
         self.assertEqual(len(py), 25, "白名单总数应为 25")
@@ -45,7 +45,7 @@ class TestShareBuild(unittest.TestCase):
     def test_T2_排除开发测试脚本(self):
         """boot/build/field_probe/tests 不得进入白名单。"""
         py = set(self.b.PY_FILES)
-        for banned in ("boot.py", "build.py", "plugins/15_field_probe.py",
+        for banned in ("boot.py", "build.py", "plugins/02_field_probe.py",
                        "tests/test_modularity.py", "config.json"):
             self.assertNotIn(banned, py, "%s 不应进入分享版编译白名单" % banned)
 

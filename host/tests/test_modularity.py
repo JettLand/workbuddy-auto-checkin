@@ -149,9 +149,9 @@ class TestModularity(unittest.TestCase):
         for _, _, _, m in flat:
             if m not in mods:
                 mods.append(m)
-        # field_probe 文件名前缀 15：guard 之后、写插件之前（probe 阶段先于所有写回参）
-        self.assertEqual(mods, ["10_renewal.py", "15_field_probe.py", "20_checkin.py",
-                                "30_growth.py", "40_buddy_box.py"])
+        # field_probe 文件名前缀 02：guard 之后、写插件之前（probe 阶段先于所有写回参）
+        self.assertEqual(mods, ["01_renewal.py", "02_field_probe.py", "03_checkin.py",
+                                "04_growth.py", "05_buddy_box.py"])
         self.assertEqual(len(flat), 6)
         # 钩子来源（D8）：从执行图的 SPEC.hooks + node.hook_fns 取，非全局 getattr 探测
         checkin_node = next(n for n in P.PLUGIN_GRAPH if n["name"] == "checkin")
@@ -391,8 +391,8 @@ class TestModularity(unittest.TestCase):
         pdir = os.path.join(HOST, "plugins")
         self.assertTrue(os.path.isdir(pdir), "plugins/ 目录缺失")
         pys = sorted(f for f in os.listdir(pdir) if f.endswith(".py"))
-        self.assertEqual(pys, ["10_renewal.py", "15_field_probe.py", "20_checkin.py",
-                               "30_growth.py", "40_buddy_box.py"],
+        self.assertEqual(pys, ["01_renewal.py", "02_field_probe.py", "03_checkin.py",
+                               "04_growth.py", "05_buddy_box.py"],
                          "plugins/*.py 与 M7 已知插件集合不一致: %s" % pys)
 
     def test_r12_zero_multi_source(self):

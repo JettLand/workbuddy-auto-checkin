@@ -49,8 +49,8 @@ PY_FILES = (
     # gui/ 9（含非空 __init__.py）
     "gui/__init__.py", "gui/state.py", "gui/win32.py", "gui/settings.py",
     "gui/logview.py", "gui/search.py", "gui/tray.py", "gui/layout.py", "gui/bootstrap.py",
-    # plugins/ 3（15_field_probe.py 为临时诊断插件，不入分享版；源名带数字前缀）
-    "plugins/10_renewal.py", "plugins/20_checkin.py", "plugins/30_growth.py",
+    # plugins/ 3（02_field_probe.py 为临时诊断插件，不入分享版；源名带数字前缀）
+    "plugins/01_renewal.py", "plugins/03_checkin.py", "plugins/04_growth.py",
 )
 PLUGIN_INIT = "__init__.py"
 
@@ -147,7 +147,7 @@ PATCH_RULES = (
      '    # 静态化：遍历顶层已 import 的插件模块对象，属性注入等价 init_globals。\n'
      '    # 文件名前缀已从落盘剥离，这里按 import 顺序补虚拟前缀喂给 _order_from_filename。\n'
      '    for _idx, _mod in enumerate((plugins.renewal, plugins.checkin, plugins.growth)):\n'
-     '        fn = "%d_%s.py" % ((10, 20, 30)[_idx], _mod.__name__.rsplit(".", 1)[-1])\n'
+     '        fn = "%d_%s.py" % ((1, 3, 4)[_idx], _mod.__name__.rsplit(".", 1)[-1])\n'
      '        for _k, _v in injected.items():\n'
      '            setattr(_mod, _k, _v)\n'
      '        ns = vars(_mod)\n',
