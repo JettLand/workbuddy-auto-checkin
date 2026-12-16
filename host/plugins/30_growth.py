@@ -11,7 +11,7 @@ SPEC = PluginSpec(
     name="growth", role="normal",
     ticks=("_activation_tick", "_settle_tick"),
     switches=("activation_enabled", "settle_enabled"),
-    depends_on=("checkin",), order=30,
+    depends_on=("checkin",),
     provides=frozenset({"activity"}),
     requires=frozenset({"cfg", "checkin_result"}),
     phase="normal",

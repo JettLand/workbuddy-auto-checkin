@@ -11,7 +11,7 @@ from core.plugin_spec import PluginSpec
 SPEC = PluginSpec(
     name="checkin", role="primary",
     ticks=("_checkin_tick",), switches=("checkin_enabled",),
-    depends_on=("renewal",), order=20,
+    depends_on=("renewal",),
     provides=frozenset({"checkin_result"}),
     requires=frozenset({"cfg", "identity"}),
     phase="primary",

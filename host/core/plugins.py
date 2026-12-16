@@ -11,6 +11,21 @@ from .plugin_spec import PluginSpec, effective_phase, make_ctx
 _BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PLUGIN_GRAPH = []   # 有序执行图（node 含 spec/ticks/phase），状态机唯一消费源
 
+
+def _order_from_filename(fn):
+    """从 <数字>_<名>.py 前缀解析序号；无前缀返回 0（静态版落盘无前缀）。
+
+    纯字符串解析、零新增 import（冻结态新增 import 是雷）。主仓靠 tests 的
+    文件名集合断言强制五个插件都带前缀；静态版无前缀时统一取 0，靠
+    depends_on 链决定顺序（三插件已全序），order 仅作 tie-break。
+    """
+    base = os.path.basename(fn)
+    i = base.find("_")
+    if i > 0 and base[:i].isdigit():
+        return int(base[:i])
+    return 0
+
+
 def _plugin_injected():
     """插件底座符号：唯一来源 make_ctx()，解包出符号名注入 runpy。
 
@@ -28,6 +43,7 @@ def _discover_plugins(plugins_dir, injected):
 
     契约非法 / 导入失败 → 记 error 跳过该节点（防自锁）；重名 → ValueError(fail-fast)。
     节点结构：{"name","role","phase","spec","ticks":[(fn,sw)...],"module","order","depends_on"}
+    order 取自文件名 <数字>_ 前缀（静态版落盘无前缀时取 0，靠 depends_on 全序）。
     """
     nodes, seen = [], set()
     for fn in sorted(os.listdir(plugins_dir)):
@@ -62,7 +78,7 @@ def _discover_plugins(plugins_dir, injected):
         nodes.append({
             "name": spec.name, "role": spec.role,
             "phase": effective_phase(spec), "spec": spec,
-            "ticks": pairs, "module": fn, "order": spec.order,
+            "ticks": pairs, "module": fn, "order": _order_from_filename(fn),
             "depends_on": list(spec.depends_on), "hook_fns": hook_fns,
         })
     return nodes

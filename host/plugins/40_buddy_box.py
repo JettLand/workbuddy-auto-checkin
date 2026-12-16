@@ -14,7 +14,7 @@ from core.plugin_spec import PluginSpec
 SPEC = PluginSpec(
     name="buddy_box", role="normal",
     ticks=("_buddy_box_tick",), switches=("buddy_box_enabled",),
-    depends_on=(), order=40,
+    depends_on=(),
     provides=frozenset(), requires=frozenset({"cfg"}),
     phase="normal",
     hooks={},

@@ -96,7 +96,9 @@
 
 | 字段全路径 | 语义 | 取值 / 判据 |
 | --- | --- | --- |
-| `data.locations[]` | ✅ 可选目的地列表，元素含 `id`／`code`／`name`／`description`／`sort`／时长区间 `duration_hours_min/max`／积分区间 `reward_credit_min/max`／图片组 | 实测 4 项 |
+| `data.locations[]` | ✅ 可选目的地列表，元素含 `id`／`code`／`name`／`description`／`sort`／时长区间 `duration_hours_min/max`／积分区间 `reward_credit_min/max` | 实测 4 项 |
+| `data.locations[].cover_url` | ✅ 目的地封面图 URL（实测为空串） | 实测 "" |
+| `data.locations[].preview_photos[]` / `data.locations[].traveling_photos[]` | ✅ 预览 / 旅行中图片数组，元素 `{url,title}` | 实测各 3 项 |
 | `data.intro_slogans` / `data.intro_slogan_items` | ✅ 引导文案数组 / 文案与专家条目 `{text,prompt,expert_id}` | 实测各 10 项 |
 | `data.server_now` | ✅ 服务端当前时刻（Unix 秒） | 实测 1797388677 |
 
@@ -105,6 +107,9 @@
 | 字段全路径 | 语义 | 取值 / 判据 |
 | --- | --- | --- |
 | `data.tasks[].task_code` / `title` / `task_desc` | ✅ 任务标识 / 标题 / 说明 | 实测 |
+| `data.tasks[].description` | ✅ 任务简述，可为空串；与 `task_desc` 并存且文案可不同 | 实测 "" /「前往WorkBuddy，新建 1 个任务并发起对话。」 |
+| `data.tasks[].icon_url` | ✅ 任务图标 URL | 实测 COS 链接 |
+| `data.tasks[].template_id_fixed` | ✅ 任务关联固定模板 ID（整数，0＝无） | 实测 11 / 0 |
 | `data.tasks[].accept_status` | ✅ 任务状态 `not_accepted`／`accepted`／`completed`／`claimed` | 实测四种均见 |
 | `data.tasks[].progress` | ✅ 进度 `{current,target}`；未接单为 null | 实测 {1,1} / null |
 | `data.tasks[].reward_credit` / `reward_energy` / `reward_buddy` | ✅ 奖励积分 / 能量 / 是否给 Buddy | 实测 50/5/true 等 |
@@ -223,6 +228,16 @@
 | 请求体 | `{"tier":7/14/28,"client_token":"u-<uuid4>"}`；`tier` 传天数（7、14 或 28） | 本项目代码 |
 | 成功判据 | HTTP 200 + 到账四键 `credit_granted`／`energy_granted`／`cards_granted`／`chances_granted` | 实测 |
 | 状态判据 | `409`＝已领、`403`／`locked`＝天数不足 | 本项目代码 |
+
+### 5.4 盲盒开启
+
+| 项 | 内容 | 证据 / 状态 |
+| --- | --- | --- |
+| 写端点 | `POST {api_base}/activity/growth/buddy/open`；额度读侧 `GET /buddy/quota` | 公开文献契约；本项目 `buddy_box` 插件采用 |
+| 请求体 | `{"count":N,"client_token":"u-<uuid4>"}`；`N=min(affordable, max_open_count)` | 本项目代码；`client_token` 防重放格式同上 |
+| 可开判据 | `data.affordable > 0`（服务端权威可开次数）；`data.max_open_count` 为单次上限 | 读侧实测（当前 `affordable=0`） |
+| 成功回参 | `data.buddy` / `data.name` / `data.buddies` 返回所得 Buddy | 公开文献；成功分支未本机实测（能量为 0，不主动消耗） |
+| 错误判据 | `400` 竞争/能量不足、`401`／`403` 令牌失效、网络错；写入类不重试 | 本项目代码 |
 
 ## 六、登录态与令牌续期
 

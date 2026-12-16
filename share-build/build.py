@@ -49,11 +49,27 @@ PY_FILES = (
     # gui/ 9（含非空 __init__.py）
     "gui/__init__.py", "gui/state.py", "gui/win32.py", "gui/settings.py",
     "gui/logview.py", "gui/search.py", "gui/tray.py", "gui/layout.py", "gui/bootstrap.py",
-    # plugins/ 3（field_probe.py 为临时诊断插件，不入分享版）
-    "plugins/renewal.py", "plugins/checkin.py", "plugins/growth.py",
+    # plugins/ 3（15_field_probe.py 为临时诊断插件，不入分享版；源名带数字前缀）
+    "plugins/10_renewal.py", "plugins/20_checkin.py", "plugins/30_growth.py",
 )
 PLUGIN_INIT = "__init__.py"
-STATIC_MODULES = PY_FILES                            # 全部参与静态编译与 runpy 残留扫描
+
+
+def _dst_name(name):
+    """源名 -> 落盘名：plugins/<数字>_<名>.py 剥离数字前缀。
+
+    静态 import 要求合法模块名（不能以数字开头），故落盘去前缀；主仓
+    _order_from_filename 对落盘名取默认 0，靠 depends_on 链全序。
+    """
+    d, base = os.path.split(name)
+    if d == "plugins" and "_" in base:
+        head, tail = base.split("_", 1)
+        if head.isdigit():
+            return os.path.join(d, tail)
+    return name
+
+
+STATIC_MODULES = tuple(_dst_name(n) for n in PY_FILES)  # 落盘名，参与静态编译与 runpy 残留扫描
 SECURE_ENTRY = "secure_boot.py"
 EXE_NAME = "wb-checkin-bate"
 # 图标源：复用原版 host exe 内的图标资源（与原程序视觉一致，不编译进产物）
@@ -129,8 +145,9 @@ PATCH_RULES = (
      '            log("plugin load ERROR %s: %s: %s" % (fn, type(e).__name__, e))\n'
      '            continue\n',
      '    # 静态化：遍历顶层已 import 的插件模块对象，属性注入等价 init_globals。\n'
-     '    for _mod in (plugins.renewal, plugins.checkin, plugins.growth):\n'
-     '        fn = _mod.__name__.rsplit(".", 1)[-1] + ".py"\n'
+     '    # 文件名前缀已从落盘剥离，这里按 import 顺序补虚拟前缀喂给 _order_from_filename。\n'
+     '    for _idx, _mod in enumerate((plugins.renewal, plugins.checkin, plugins.growth)):\n'
+     '        fn = "%d_%s.py" % ((10, 20, 30)[_idx], _mod.__name__.rsplit(".", 1)[-1])\n'
      '        for _k, _v in injected.items():\n'
      '            setattr(_mod, _k, _v)\n'
      '        ns = vars(_mod)\n',
@@ -220,12 +237,13 @@ def stage_sync():
         src = os.path.join(MAIN_HOST, name)
         if not os.path.isfile(src):
             _die("主仓缺少源文件：" + src)
-        dst = os.path.join(WORK, name)
+        landed = _dst_name(name)
+        dst = os.path.join(WORK, landed)
         parent = os.path.dirname(dst)
         if parent:
             os.makedirs(parent, exist_ok=True)
         shutil.copyfile(src, dst)
-        lines.append("%s  %s" % (_sha256(src), name))
+        lines.append("%s  %s" % (_sha256(src), landed))
     # plugins 作为包：生成空 __init__.py 使顶层静态 import 被 Nuitka 发现。
     pkg_dir = os.path.join(WORK, "plugins")
     os.makedirs(pkg_dir, exist_ok=True)

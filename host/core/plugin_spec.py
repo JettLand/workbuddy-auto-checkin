@@ -19,7 +19,7 @@ from .config import (_save_config, _parse_hhmm, _token_expiry_info, SCHEDULE)
 RETRY_MAX = 6
 
 _VALID_ROLES = ("guard", "primary", "normal")
-_VALID_PHASES = ("guard", "identity", "primary", "settle", "normal")
+_VALID_PHASES = ("guard", "probe", "identity", "primary", "settle", "normal")
 
 
 @dataclass(frozen=True)
@@ -30,7 +30,6 @@ class PluginSpec:
     ticks: Tuple[str, ...]
     switches: Tuple[str, ...]
     depends_on: Tuple[str, ...] = ()
-    order: int = 999
     provides: FrozenSet[str] = frozenset()
     requires: FrozenSet[str] = frozenset()
     phase: Optional[str] = None
@@ -49,8 +48,6 @@ class PluginSpec:
             raise ValueError("PluginSpec.switches 须与 ticks 等长 tuple")
         if not isinstance(self.depends_on, tuple):
             raise ValueError("PluginSpec.depends_on 须 tuple")
-        if not isinstance(self.order, int):
-            raise ValueError("PluginSpec.order 须 int")
         if self.phase is not None and self.phase not in _VALID_PHASES:
             raise ValueError("PluginSpec.phase 非法: %r" % (self.phase,))
         if not isinstance(self.hooks, dict) \

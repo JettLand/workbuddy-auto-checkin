@@ -2,7 +2,7 @@
 
 > Windows 下 WorkBuddy 每日积分签到的独立后台常驻程序，不依赖客户端运行、不内置签到、不用自动化任务。
 
-- 版本 **v4.0.1** · 许可 **MIT** · 平台 Windows 10 / 11
+- 版本 **v4.0.2** · 许可 **MIT** · 平台 Windows 10 / 11
 - 接口字段语义、判据与取值见同目录 [`WorkBuddy接口字段速查表.md`](WorkBuddy接口字段速查表.md)，本文不重复。
 
 ---
@@ -50,10 +50,11 @@ host/
 ├─ defaults.py           静态配置种子 DEFAULT_CONFIG
 ├─ core/                 业务底座（单向无环：logging/http → config/plugins → orchestrator → daemon）
 │   └─ plugin_spec 类型化 SPEC + make_ctx 能力单一源；plugins 发现/校验/拓扑 → PLUGIN_GRAPH；
-│      orchestrator phase 状态机 guard→identity→primary→[401 force]→hooks→settle/normal
+│      orchestrator phase 状态机 guard→probe→identity→primary→[401 force]→hooks→settle/normal
+│      probe=field_probe 采样阶段，先于所有写插件，避免回参被提前改写
 ├─ gui/                  GUI 层（单向无环：state/win32 → settings/logview/search/tray → layout → bootstrap）
 ├─ plugins/              业务插件（各模块 SPEC 自声明 + depends_on 偏序 + 能力校验）
-│   └─ renewal(续期) / checkin(签到) / growth(激活+补登兑换) / field_probe(字段采样)
+│   └─ renewal(续期) / field_probe(字段采样·probe) / checkin(签到) / growth(激活+补登兑换) / buddy_box(开盲盒)
 ├─ tests/                机检：test_modularity.py(20) + test_share_build.py(6)
 ├─ state/runtime.json    运行时覆盖层（不入库）
 └─ logs/                 daemon.log（业务）/ host.log（GUI），不入库
@@ -82,7 +83,7 @@ share-build/             分享版构筑器（build.py + BUILD.md）
 
 ## 分享版构筑（share-build）
 
-对外分享用加密版 exe 的构筑器入库于 `share-build/`（`build.py` + `BUILD.md`），产物落平级 `checkin-secure-build/`（**不入源码库**）。v4.0.1 起直取源码真源：`sync` 按精确白名单（顶层 5 + `core/` 8 + `gui/` 9 + `plugins/` 3，排除 `tests/`、`field_probe.py`、`build.py`、`boot.py`）从 `host/` 拉到产物目录 `.work/` 中间态（每次清空），`patch` 静态化（runpy→静态 import、路径基准改 exe 目录、零 config.json），`nuitka` 编译后 `verify`。主仓源码零改动；改到 patch 锚点行时 fail-closed 报停并提示更新 `PATCH_RULES`。详见 `share-build/BUILD.md`。
+对外分享用加密版 exe 的构筑器入库于 `share-build/`（`build.py` + `BUILD.md`），产物落平级 `checkin-secure-build/`（**不入源码库**）。v4.0.1 起直取源码真源：`sync` 按精确白名单（顶层 5 + `core/` 8 + `gui/` 9 + `plugins/` 3，排除 `tests/`、`15_field_probe.py`、`build.py`、`boot.py`）从 `host/` 拉到产物目录 `.work/` 中间态（每次清空），`patch` 静态化（runpy→静态 import、路径基准改 exe 目录、零 config.json），`nuitka` 编译后 `verify`。主仓源码零改动；改到 patch 锚点行时 fail-closed 报停并提示更新 `PATCH_RULES`。详见 `share-build/BUILD.md`。
 
 ## agent 操作契约（红线）
 

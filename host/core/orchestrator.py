@@ -27,7 +27,7 @@ def _renew_failed_alert():
            "WorkBuddy 客户端刷新登录态后重启本程序。", "renew failed")
 
 
-_PHASE_ORDER = ("guard", "identity", "primary", "settle", "normal")
+_PHASE_ORDER = ("guard", "probe", "identity", "primary", "settle", "normal")
 
 
 def _collect(graph):
@@ -74,6 +74,12 @@ def _run(trigger):
                 guard_ok = True
             elif st == "failed":
                 _renew_failed_alert()
+
+        # phase=probe：诊断采样，排在 guard 之后、任何写插件之前——读未改写的回参。
+        # 只按 SPEC switch 跑一次；不进 guard_ticks，故 401 force 不重跑诊断。
+        for pfn, psw in phase_ticks.get("probe", []):
+            if _switch_on(cfg, psw):
+                pfn(cfg)
 
         # phase=identity：编排层内置阶段（换发后重取即拿新 token）
         identity = wbcredential.get_identity()

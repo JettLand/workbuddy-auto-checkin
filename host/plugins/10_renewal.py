@@ -13,7 +13,7 @@ from core.plugin_spec import PluginSpec
 SPEC = PluginSpec(
     name="renewal", role="guard",
     ticks=("_renewal_guard",), switches=("renewal_enabled",),
-    depends_on=(), order=10,
+    depends_on=(),
     provides=frozenset({"token_fresh"}), requires=frozenset({"cfg"}),
     phase="guard",
     hooks={},  # 续签失败弹窗属编排层内置去重动作（D9），插件不自处理

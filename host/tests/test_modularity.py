@@ -144,13 +144,14 @@ class TestModularity(unittest.TestCase):
         flat = [(fn, sw, node["role"], node["module"])
                 for node in P.PLUGIN_GRAPH for fn, sw in node["ticks"]]
         roles = [r for _, _, r, _ in flat]
-        self.assertEqual(roles, ["guard", "primary", "normal", "normal", "normal", "normal"])
+        self.assertEqual(roles, ["guard", "normal", "primary", "normal", "normal", "normal"])
         mods = []
         for _, _, _, m in flat:
             if m not in mods:
                 mods.append(m)
-        self.assertEqual(mods, ["renewal.py", "checkin.py", "growth.py",
-                                "buddy_box.py", "field_probe.py"])
+        # field_probe 文件名前缀 15：guard 之后、写插件之前（probe 阶段先于所有写回参）
+        self.assertEqual(mods, ["10_renewal.py", "15_field_probe.py", "20_checkin.py",
+                                "30_growth.py", "40_buddy_box.py"])
         self.assertEqual(len(flat), 6)
         # 钩子来源（D8）：从执行图的 SPEC.hooks + node.hook_fns 取，非全局 getattr 探测
         checkin_node = next(n for n in P.PLUGIN_GRAPH if n["name"] == "checkin")
@@ -390,8 +391,8 @@ class TestModularity(unittest.TestCase):
         pdir = os.path.join(HOST, "plugins")
         self.assertTrue(os.path.isdir(pdir), "plugins/ 目录缺失")
         pys = sorted(f for f in os.listdir(pdir) if f.endswith(".py"))
-        self.assertEqual(pys, ["buddy_box.py", "checkin.py", "field_probe.py",
-                               "growth.py", "renewal.py"],
+        self.assertEqual(pys, ["10_renewal.py", "15_field_probe.py", "20_checkin.py",
+                               "30_growth.py", "40_buddy_box.py"],
                          "plugins/*.py 与 M7 已知插件集合不一致: %s" % pys)
 
     def test_r12_zero_multi_source(self):
@@ -469,8 +470,14 @@ class TestModularity(unittest.TestCase):
         # 状态机收集：phase 序列与 hooks 来源正确
         phase_ticks, guard_ticks, primary_tick, hooks = O._collect(P.PLUGIN_GRAPH)
         self.assertEqual([p for p in O._PHASE_ORDER],
-                         ["guard", "identity", "primary", "settle", "normal"])
+                         ["guard", "probe", "identity", "primary", "settle", "normal"])
         self.assertIsNotNone(primary_tick)
+        # probe 阶段先于所有写插件，且先于 builtin identity 落点
+        probe_names = [n["name"] for n in P.PLUGIN_GRAPH if n["phase"] == "probe"]
+        write_names = [n["name"] for n in P.PLUGIN_GRAPH if n["phase"] in ("primary", "normal")]
+        self.assertEqual(probe_names, ["field_probe"])
+        self.assertNotIn("field_probe", write_names)
+        self.assertLess(O._PHASE_ORDER.index("probe"), O._PHASE_ORDER.index("primary"))
         self.assertEqual(hooks["token_invalid"][1], "builtin")
         self.assertEqual(hooks["ok"][0], "verify_checkin")
         self.assertEqual(hooks["error"][0], "_retry_network")

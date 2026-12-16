@@ -1,7 +1,9 @@
 # -*- coding: utf-8 -*-
 """临时诊断插件：把仍存疑字段的接口回参采样到独立日志 field_probe.log。
 
-由 payload._load_plugins() 自动发现（role=normal，默认启用、同日间隔≥6 小时、跨日立即采样）。
+由 payload._load_plugins() 自动发现（phase=probe，排在 guard 之后、所有写插件之前，
+默认启用、同日间隔≥6 小时、跨日立即采样）。采样必须早于 checkin/growth/buddy_box
+的写接口，否则回参已被它们改写，失去观测意义；故用独立 probe 阶段，而非靠 order。
 底座符号 get/post 由 payload 注入；logutil/wbcredential 直接 import。
 不含写接口：连登兑换到账四键由 growth 的 RAW 日志记录，本插件不触发兑换。
 
@@ -15,11 +17,11 @@ from core.plugin_spec import PluginSpec
 SPEC = PluginSpec(
     name="field_probe", role="normal",
     ticks=("_field_probe_tick",), switches=("field_probe_enabled",),
-    depends_on=(), order=900,
+    depends_on=(),
     provides=frozenset(), requires=frozenset({"cfg"}),
-    phase="normal",
+    phase="probe",
     hooks={},
-    desc="临时：存疑与待观察字段白名单采样（next_tier 配对、is_streak_day 触发周期、active 赛季、checkin_dates/week_* 口径；同日≥6 小时，跨日立即）",
+    desc="临时：存疑与待观察字段白名单采样（next_tier 配对、is_streak_day 触发周期、active 赛季、checkin_dates/week_* 口径）；probe 阶段先于所有写插件，同日≥6 小时、跨日立即",
 )
 import datetime
 import json
