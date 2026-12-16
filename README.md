@@ -68,7 +68,7 @@ share-build/             分享版构筑器（build.py + BUILD.md）
 
 ## 日志与排障
 
-- `host/logs/daemon.log`：业务/接口层（签到结果与原文、令牌、下次运行、激活/补登/兑换决策），GUI「当前信息／历史信息」页实时展示，标签 `[checkin]/[redeem]/[makeup]/[activation]/[settle]/[renew]/[cred]/[sched]` 区分来源。
+- `host/logs/daemon.log`：业务/接口层（签到结果与原文、令牌、下次运行、激活/补登/兑换决策），GUI「当前信息／历史信息」页实时展示，标签 `[checkin]/[redeem]/[makeup]/[activation]/[settle]/[renew]/[cred]/[sched]/[probe]` 区分来源。
 - `host/logs/host.log`：GUI/托盘层，默认不记流水；「设置」页勾选流水开关并保存才输出（无需重启）。
 - 两份日志每天首次 daemon 写入时裁剪至最近 30 自然日。
 

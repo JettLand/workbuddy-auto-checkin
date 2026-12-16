@@ -144,6 +144,9 @@ def _snap(name, code, text):
         added = sorted(paths - known)
         if added:
             logutil.append(_LOG, "%s NEW KEYS: %s" % (name, ",".join(added)))
+            # 同步提醒到运行日志（daemon.log，GUI 实时可见），tag=probe 防掉 misc。
+            log("字段探测：接口 %s 发现服务端新增字段 %s" % (
+                name, "、".join(added)), tag="probe")
         if paths != known:
             _KNOWN_KEYS[name] = paths
             logutil.append(_LOG, "%s BASELINE: %s" % (name, json.dumps(sorted(paths))))
