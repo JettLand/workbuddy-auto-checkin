@@ -5,6 +5,8 @@ import os
 import runpy
 import sys
 
+from defaults import APP_NAME
+
 from .logging import log, _alert
 from .plugin_spec import PluginSpec, effective_phase, make_ctx
 
@@ -130,7 +132,7 @@ def _plugin_config_alert(err):
     log("plugin config ERROR: %s" % err)
     if not _PLUGIN_CONFIG_ALERTED:
         _PLUGIN_CONFIG_ALERTED = True
-        _alert("WorkBuddy 自动签到", "插件配置异常，需人工介入。", "plugin config")
+        _alert(APP_NAME, "插件配置异常，需人工介入。", "plugin config")
 
 def _load_plugins():
     """目录发现 + SPEC 自声明 + 偏序拓扑 + 能力校验 → 产出 PLUGIN_GRAPH。

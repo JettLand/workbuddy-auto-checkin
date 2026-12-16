@@ -11,6 +11,8 @@ import logutil
 import os
 import sys
 
+from defaults import APP_TITLE
+
 U = ctypes.WinDLL("user32", use_last_error=True)
 S = ctypes.WinDLL("shell32", use_last_error=True)
 K = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -342,7 +344,7 @@ def _activate_existing():
     try:
         U.FindWindowW.restype = w.HWND
         U.FindWindowW.argtypes = [w.LPCWSTR, w.LPCWSTR]
-        hwnd = U.FindWindowW("WBMain", "WorkBuddy 自动签到")
+        hwnd = U.FindWindowW("WBMain", APP_TITLE)
         if not hwnd:
             return False
         U.ShowWindow.argtypes = [w.HWND, ctypes.c_int]

@@ -10,6 +10,8 @@ import sys
 import threading
 import time
 
+from defaults import APP_NAME, APP_TITLE
+
 from .state import _state
 from .win32 import *  # noqa: F401,F403
 from .win32 import (U, S, K, A, G, C, w, LRESULT, WNDPROC, _base,
@@ -47,7 +49,7 @@ def _create_gui(inst, hicon):
     # 据此令主窗口隐藏启动，托盘图标与 payload 线程照常工作，用户可从
     # 托盘「还原窗口」唤回。
     bg_hidden = "--background" in sys.argv[1:]
-    gui = U.CreateWindowExW(0, "WBMain", "WorkBuddy 自动签到",
+    gui = U.CreateWindowExW(0, "WBMain", APP_TITLE,
                             WS_OVERLAPPEDWINDOW | (0 if bg_hidden else WS_VISIBLE),
                             0, 0, GUI_W, GUI_H,
                             None, None, inst, None)
@@ -207,9 +209,9 @@ def main():
     if not _single_instance():
         _host_log("已有实例运行，拉起其窗口并提示")
         _activate_existing()  # 弹窗同时把已运行实例的窗口拉到前台
-        U.MessageBoxW(None, "WorkBuddy 自动签到已在运行。\n"
+        U.MessageBoxW(None, APP_NAME + "已在运行。\n"
                       "已为你打开窗口，也可从系统托盘图标查看。",
-                      "WorkBuddy 自动签到",
+                      APP_NAME,
                       MB_ICONINFORMATION | MB_SYSTEMMODAL
                       | MB_SETFOREGROUND | MB_TOPMOST)
         return
@@ -340,7 +342,7 @@ def main():
     nid.hIcon = (_tray_hicon(U.GetSystemMetrics(SM_CXSMICON) or 16,
                              U.GetSystemMetrics(SM_CYSMICON) or 16)
                  or U.LoadIconW(None, IDI_APPLICATION))
-    nid.szTip = "WorkBuddy 自动签到"
+    nid.szTip = APP_TITLE
     _state["nid"] = nid
     added, versioned = _tray_register()
     big_icon = (_tray_hicon(32, 32)

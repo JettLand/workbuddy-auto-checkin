@@ -7,6 +7,7 @@ _parse_hhmm/SCHEDULE/_tray_notify/_tray_balloon/RETRY_MAX）
 由 payload 注入；底层模块 wbcredential 直接 import。
 """
 from core.plugin_spec import PluginSpec
+from defaults import APP_NAME
 
 SPEC = PluginSpec(
     name="checkin", role="primary",
@@ -165,7 +166,7 @@ def _turing_params(cfg):
                 str(cfg["turing_product_name"]),
                 str(cfg.get("turing_product_version") or "5.12.3"))
     log("turing 发现完全失败")
-    _alert("WorkBuddy 自动签到",
+    _alert(APP_NAME,
            "图灵盾参数自动发现失败，今日签到可能不计入活动日历，"
            "请检查 WorkBuddy 客户端是否已安装。", "turing")
     return None
@@ -500,7 +501,7 @@ def _retry_network(cfg):
         log("retry %d -> %s" % (attempt, result))
         if result != "error":
             return result
-    _alert("WorkBuddy 自动签到",
+    _alert(APP_NAME,
            "网络异常导致今日签到失败（已重试 %d 次），请检查网络后"
            "重启本程序补签，或打开客户端使用补签卡。" % RETRY_MAX, "network")
     return "error"

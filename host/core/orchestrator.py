@@ -8,6 +8,8 @@ phase 序列驱动，switch/钩子来自 SPEC 自声明，编排器不再硬编�
 
 import wbcredential
 
+from defaults import APP_NAME
+
 from .logging import log, _alert, _switch_on
 from .config import _read_cfg
 from . import plugins as _plugins
@@ -22,7 +24,7 @@ def _renew_failed_alert():
     if _RENEW_FAILED_ALERTED:
         return
     _RENEW_FAILED_ALERTED = True
-    _alert("WorkBuddy 自动签到",
+    _alert(APP_NAME,
            "登录令牌自动续签失败，需人工介入：请启动并登录一次 "
            "WorkBuddy 客户端刷新登录态后重启本程序。", "renew failed")
 
@@ -115,7 +117,7 @@ def _run(trigger):
         if result == "token_invalid":
             # force 已失败则只弹续签失败条（B2 合并去重）；否则弹旧文案
             if not _RENEW_FAILED_ALERTED:
-                _alert("WorkBuddy 自动签到",
+                _alert(APP_NAME,
                        "登录令牌在服务端已失效，今日签到未发出。"
                        "请人工介入刷新登录态后重启本程序。", "token invalid")
             return
@@ -131,7 +133,7 @@ def _run(trigger):
                     log("verify -> ok (in activity calendar)")
                 else:
                     log("verify -> MISSING from activity calendar")
-                    _alert("WorkBuddy 自动签到",
+                    _alert(APP_NAME,
                            "今日签到可能未生效（活动日历缺卡），"
                            "请打开客户端确认或使用补签卡。", "verify missing")
 

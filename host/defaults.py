@@ -5,7 +5,18 @@ config.json 已删除，本表是全工程唯一的静态配置种子（代码�
 改静态默认值只改本表，运行时用户设置仍写 state/runtime.json、绝不改本表。
 仅含静态种子键；运行时派生键（turing_addon_dir / turing_product_version /
 autostart_background）不入此表，其内联兜底在各调用点原样保留。
+
+APP_NAME / APP_VERSION / APP_TITLE 是产品标识的唯一真源（模块级常量，非配置
+种子、不入 DEFAULT_CONFIG、不受 runtime 覆盖）：窗口标题栏、托盘提示、重复
+启动拉窗均从 APP_TITLE 读；告警弹窗从 APP_NAME 读。boot.py 引导层因自检时序
+（检查 defaults.py 是否存在）与冻结态零新增 import 纪律，保留字面量标题，
+由机检断言其与 APP_NAME 一致防漂移。
 """
+
+# 产品标识唯一真源：改版本号只改 APP_VERSION 一处。
+APP_NAME = "WorkBuddy 自动签到"
+APP_VERSION = "v4.0.5"
+APP_TITLE = APP_NAME + " " + APP_VERSION
 
 DEFAULT_CONFIG = {
     "entry_script": "tray_host.py",

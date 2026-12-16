@@ -417,6 +417,32 @@ class TestModularity(unittest.TestCase):
             self.assertNotIn("\nMETA =", src, "%s 不得用 META（D4）" % f)
             self.assertIn("\nSPEC = PluginSpec(", src, "%s 须用 SPEC" % f)
 
+    def test_r15_app_title_single_source(self):
+        """R15：产品标题单一真源——defaults 为真值，boot 为唯一字面例外。"""
+        import defaults
+        self.assertEqual(defaults.APP_TITLE,
+                         defaults.APP_NAME + " " + defaults.APP_VERSION)
+        # 除 defaults（真源）与 boot（引导层结构性例外）外，源码零硬编码产品名
+        def _src(p):
+            with open(p, encoding="utf-8") as fh:
+                return fh.read()
+        for f in sorted(glob.glob(os.path.join(HOST, "**", "*.py"),
+                                  recursive=True)):
+            base = os.path.basename(f)
+            if base in ("defaults.py", "boot.py") or "__pycache__" in f:
+                continue
+            if os.path.basename(os.path.dirname(f)) == "tests":
+                continue  # 机检自身断言里含该字面量，属扫描器盲区
+            self.assertNotIn("WorkBuddy 自动签到", _src(f),
+                             "%s 仍有产品名硬编码，须从 defaults 读" % f)
+        # boot 例外字面量须与 APP_NAME 一致（改名防漂移）
+        self.assertIn('"' + defaults.APP_NAME + '"', _src(os.path.join(HOST, "boot.py")))
+        # 窗口标题栏 / 托盘提示 / 重复拉窗三处须用 APP_TITLE（带版本号）
+        for f, sym in (("gui/bootstrap.py", "APP_TITLE"),
+                       ("gui/win32.py", "APP_TITLE")):
+            self.assertIn(sym, _src(os.path.join(HOST, f)),
+                          "%s 须引用 %s" % (f, sym))
+
     def test_r14_entry_import_symbols_exist(self):
         """R14（v4.0.0 冒烟回归）：薄入口从 gui/core import 的符号须真实存在。
 
