@@ -58,7 +58,7 @@ host/
 ├─ gui/                  GUI 层（单向无环：state/win32 → settings/logview/search/tray → layout → bootstrap）
 ├─ plugins/              业务插件（各模块 SPEC 自声明 + depends_on 偏序 + 能力校验）
 │   └─ renewal(续期) / field_probe(字段采样·probe) / checkin(签到) / growth(激活+补登兑换) / buddy_box(开盲盒)
-├─ tests/                机检：test_modularity.py(20) + test_share_build.py(6)
+├─ tests/                机检：test_modularity.py(22) + test_share_build.py(7) + test_behavior.py(9)
 ├─ state/runtime.json    运行时覆盖层（不入库）
 └─ logs/                 daemon.log（业务）/ host.log（GUI），不入库
 share-build/             分享版构筑器（build.py + BUILD.md）
