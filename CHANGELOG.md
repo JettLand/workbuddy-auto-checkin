@@ -4,6 +4,15 @@
 
 ---
 
+## v4.1.0（2026-12-16）
+
+**工程健壮性增强：doctor 离线自检 + 只读链路退避 + 配置逃生口**
+
+- **doctor 离线自检**：新增 `host/doctor.py` 薄调度器（串行扫描/数字前缀排序/runpy 装载/汇总退出码）+ `host/doctor_checks/` 六个检测项（版本真源、配置路径、凭据存在性、令牌到期、插件清单、env 覆盖）。增删检测项＝加/删一个文件，调度器与既有检测脚本零改动；只读不解密、不联网、零第三方依赖，不进冻结 exe 与分享版。
+- **只读 GET 退避**：`core/http.py` 的 `get()` 新增可选 `retries=0`/`backoff=0.0`，仅网络错（code==0）退避重试，HTTP 错码与成功立即返回；默认零改动。仅 `04_growth.py` 的只读探测显式开启（2 次 / 0.5s）。写操作 `post`/`post_stream` 零改动，杜绝重放。
+- **配置逃生口**：`wbcredential.py` 凭据主目录支持 `WB_CHECKIN_LOCALAPPDATA` 覆盖（优先于系统 `LOCALAPPDATA`）；README 统一列全 5 项 `WB_CHECKIN_*` 覆盖。
+- **测试**：新增 `test_behavior.py`（doctor 发现/排序/契约 fail-soft、_resp_data 容错、GET 退避三场景、env 覆盖），行为回归 12 例；结构性机检 R15/R16 全绿。
+
 ## v4.0.5（2026-12-16）
 
 **产品标题加版本号 + 标题单一真源**
