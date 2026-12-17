@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """行为回归测试：纯函数 + 子进程，零第三方依赖、零网络、零真实凭据写入。"""
 import io
+import json
 import os
 import subprocess
 import sys
@@ -145,6 +146,198 @@ class PluginHelperByteEquivTests(unittest.TestCase):
             ("buddy", "s (d)"), ("buddy", "s (d)"),
             ("makeup", "s (x)"),
         ])
+
+
+class ActivationModelTests(unittest.TestCase):
+    """动态选模：选模规则 / 缓存幂等 / 接口重试 / 缓存兜底 / 上报解耦判据。"""
+
+    def setUp(self):
+        import runpy
+        from core.plugin_spec import make_ctx
+        g = runpy.run_path(os.path.join(HOST, "plugins", "04_growth.py"),
+                           init_globals=vars(make_ctx()).copy())
+        # runpy 返回的是 globals 副本；函数实际查找用 __globals__，mock 须作用于后者
+        self.g = g["_choose_lowest_model"].__globals__
+
+    def _models(self):
+        return [
+            {"id": "hy4flash", "name": "Hy4 flash", "credits": "x0.03"},
+            {"id": "hy4flash-free", "name": "Hy4 flash", "credits": "x0.00"},
+            {"id": "zzmodel", "name": "Z", "credits": "x0.03 credits"},
+            {"id": "aamodel", "name": "A", "credits": "x0.03"},
+            {"id": "videogen", "name": "V", "credits": "x0.01"},  # 非 cli 白名单
+        ]
+
+    def _allowed(self):
+        return {"hy4flash", "hy4flash-free", "zzmodel", "aamodel"}
+
+    def test_rate_parse_tolerance(self):
+        f = self.g["_model_rate"]
+        self.assertEqual(f("x0.03"), 0.03)
+        self.assertEqual(f("0.08 credits"), 0.08)
+        self.assertIsNone(f("free"))
+
+    def test_score_gain_criterion(self):
+        """降级判据＝S1-S0>0；读不到/bool/负增量均不算达标。"""
+        f = self.g["_score_gain_ok"]
+        self.assertTrue(f(0, 2))       # 首次点亮 S0=0 → S1=2
+        self.assertTrue(f(76, 78))     # 累计场景 S0=76 → S1=78
+        self.assertFalse(f(0, 0))      # 未增长
+        self.assertFalse(f(2, 0))      # 倒退
+        self.assertFalse(f(0, None))   # 读不到分
+        self.assertFalse(f(0, True))   # bool 非数值
+
+    def test_pick_lowest_includes_zero(self):
+        """主选全场最低含 x0.00，且排除非白名单更低倍率模型。"""
+        self.assertEqual(self.g["_choose_lowest_model"](self._models(), self._allowed()),
+                         ("hy4flash-free", "Hy4 flash"))
+
+    def test_pick_lowest_id_desc_on_tie(self):
+        """同倍率按 id 降序取首项（zzmodel > aamodel），主选仍含 x0.00。"""
+        models = [m for m in self._models() if m["id"] != "hy4flash-free"]
+        self.assertEqual(self.g["_choose_lowest_model"](models, self._allowed()),
+                         ("zzmodel", "Z"))
+
+    def test_pick_lowest_empty(self):
+        self.assertIsNone(self.g["_choose_lowest_model"]([], self._allowed()))
+
+    def test_cache_write_on_change_and_idempotent_skip(self):
+        """models 变化才写并刷新 batch_updated_at；相同整对象跳过不写盘。"""
+        g = self.g
+        cfg = {"api_base": "https://copilot.tencent.com/v2"}
+        saved = []
+        def fake_save(u, *a, **k):
+            saved.append(u)      # 记录调用次数与入参
+            cfg.update(u)        # 模拟写回后下次读 cfg 能拿到新缓存
+        with mock.patch.dict(g, {"_save_config": fake_save}):
+            self.assertTrue(g["_cache_models"](cfg, self._models()))
+            self.assertEqual(len(saved), 1)
+            self.assertIn("batch_updated_at", saved[0][g["_ACTIVATION_CACHE_KEY"]])
+            # 相同内容再写 → 跳过
+            self.assertFalse(g["_cache_models"](cfg, self._models()))
+            self.assertEqual(len(saved), 1)
+
+    def test_fetch_retries_then_cache_fallback(self):
+        """接口全败（首试+3重试）→ 读缓存兜底返回缓存最低模型。"""
+        g = self.g
+        cached = {g["_ACTIVATION_CACHE_KEY"]: {"models": self._models(),
+                                              "batch_updated_at": 1}}
+        gcfg = {"api_base": "https://copilot.tencent.com/v2", **cached}
+        body = json.dumps({"data": {"models": [], "agents": []}}).encode()
+        mock_get = mock.Mock(return_value=(200, body))
+        with mock.patch.dict(g, {"get": mock_get}):
+            with mock.patch.object(g["time"], "sleep") as msl:
+                mid, name, from_cache = g["_pick_activation_model"](
+                    gcfg, "t", "u", "d", {})
+        self.assertEqual(mock_get.call_count, g["_ACTIVATION_FETCH_RETRIES"] + 1)
+        self.assertEqual(msl.call_count, g["_ACTIVATION_FETCH_RETRIES"])
+        self.assertEqual(mid, "hy4flash-free")
+        self.assertTrue(from_cache)
+
+    def test_fetch_all_fail_no_cache_returns_none(self):
+        """接口全败且无缓存 → (None,...) 由调用方日志+弹窗。"""
+        g = self.g
+        mock_get = mock.Mock(return_value=(0, b"{}"))
+        with mock.patch.dict(g, {"get": mock_get}):
+            with mock.patch.object(g["time"], "sleep"):
+                result = g["_pick_activation_model"](
+                    {"api_base": "https://x"}, "t", "u", "d", {})
+        self.assertEqual(result, (None, None, False))
+
+
+class ActivationScoreGateTests(unittest.TestCase):
+    """S1-S0 判据链路：HTTP 不作判据 / 首报达标即止 / 未达标退避复用原 id 补发 / 仍败弹窗。"""
+
+    def setUp(self):
+        import runpy
+        from core.plugin_spec import make_ctx
+        g = runpy.run_path(os.path.join(HOST, "plugins", "04_growth.py"),
+                           init_globals=vars(make_ctx()).copy())
+        self.g = g["_activation_do"].__globals__
+
+    def _cfg(self):
+        return {"api_base": "https://x/v2", "activity_paths": ["/activity/heatmap"],
+                "auth_headers": {}, "activation_enabled": True}
+
+    def _patch_env(self, scores, report_codes):
+        """scores: _activity_fetch 依次返回（开头判据 + 每次读分）；report_codes: 每次上报 HTTP。"""
+        g = self.g
+        acts = iter(scores)
+        def fake_fetch(cfg, token, uid, domain, paths, *a, **k):
+            s = next(acts, 0)
+            return "ok", {"score": s, "is_active": False}
+        codes = iter(report_codes)
+        report_bodies = []
+        def fake_post(url, token, uid, domain, headers, body=None, *a, **k):
+            if url.endswith("/v2/report"):
+                report_bodies.append(json.loads(body))
+                return next(codes, 200), "{}"
+            # step1 建会话
+            return 200, json.dumps({"data": {"conversationId": "conv-1"}})
+        def fake_stream(url, token, uid, domain, headers, body, on_line, *a, **k):
+            on_line('data: {"id":"m1","choices":[]}')
+            on_line("data: [DONE]")
+            return 200
+        patchers = [
+            mock.patch.dict(g, {
+                "_activity_fetch": fake_fetch,
+                "_pick_activation_model": mock.Mock(return_value=("hy4flash-free", "Hy4 flash", False)),
+                "post": fake_post,
+                "post_stream": fake_stream,
+                "_alert": mock.Mock(),
+                "_tray_balloon": mock.Mock(),
+                "new_client_token": mock.Mock(side_effect=["a1", "b1", "c1", "d1", "e1", "f1"]),
+            }),
+            mock.patch.object(g["time"], "sleep"),
+        ]
+        for p in patchers:
+            p.start()
+            self.addCleanup(p.stop)
+        return report_bodies
+
+    def test_first_report_reaches_target_only_once(self):
+        """首报后 S0=0→S1=2 达标：只上报一次、不弹窗、返回 True。"""
+        bodies = self._patch_env(scores=[0, 2], report_codes=[200])
+        ok = self.g["_activation_do"](self._cfg(), ("t", "u", "d"))
+        self.assertTrue(ok)
+        self.assertEqual(len(bodies), 1)
+        self.g["_alert"].assert_not_called()
+        self.g["_tray_balloon"].assert_not_called()
+
+    def test_unreached_resends_with_same_ids(self):
+        """首报未达标（S1=0）→ 退避后用同一 rid/mid 补发，S2=2 达标：上报两次、id 不变。"""
+        bodies = self._patch_env(scores=[0, 0, 2], report_codes=[200, 200])
+        ok = self.g["_activation_do"](self._cfg(), ("t", "u", "d"))
+        self.assertTrue(ok)
+        self.assertEqual(len(bodies), 2)
+        # 复用同一事件 id（拟真：撞限流重试同一事件，不换 id 刷分）
+        self.assertEqual(bodies[0][0]["requestId"], bodies[1][0]["requestId"])
+        self.assertEqual(bodies[0][2]["messageId"], bodies[1][2]["messageId"])
+
+    def test_http_429_but_scored_succeeds_once(self):
+        """首报 HTTP=429 但计分已增长 → 达标即止：只上报一次、不补发。"""
+        bodies = self._patch_env(scores=[0, 2], report_codes=[429])
+        ok = self.g["_activation_do"](self._cfg(), ("t", "u", "d"))
+        self.assertTrue(ok)
+        self.assertEqual(len(bodies), 1)  # 429 但加分 → 不再补发
+        self.g["_alert"].assert_not_called()
+
+    def test_all_unreached_alerts(self):
+        """两次上报后 score 均未增 → 日志+弹窗提醒、返回 False、不静默吞失败。"""
+        bodies = self._patch_env(scores=[0, 0, 0], report_codes=[200, 200])
+        ok = self.g["_activation_do"](self._cfg(), ("t", "u", "d"))
+        self.assertFalse(ok)
+        self.assertEqual(len(bodies), 2)
+        self.g["_alert"].assert_called_once()
+        self.g["_tray_balloon"].assert_called_once()
+
+    def test_report_not_delivered_resends_then_alerts(self):
+        """首报 HTTP 非200 → 仍重发一次；重发未达标则弹窗。"""
+        bodies = self._patch_env(scores=[0, 0], report_codes=[0, 200])
+        ok = self.g["_activation_do"](self._cfg(), ("t", "u", "d"))
+        self.assertFalse(ok)
+        self.assertEqual(len(bodies), 2)  # 首报未送达也触发重发
+        self.g["_alert"].assert_called_once()
 
 
 if __name__ == "__main__":

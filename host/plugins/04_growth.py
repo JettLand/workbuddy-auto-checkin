@@ -21,6 +21,8 @@ SPEC = PluginSpec(
 import datetime
 import json
 import os
+import re
+import time
 import credential_store
 
 _MAKEUP_DONE_DATE = None  # 当日已成功补登（跨日归零；是否拦截由 _MAKEUP_DAILY_LIMIT 决定）
@@ -32,11 +34,107 @@ SETTLE_MAX_ROUNDS = 8  # 补登↔兑换收敛循环轮次上限（防服务端�
 _ACTIVATION_DONE_DATE = None   # 当日已成功激活（链路发出且 score 由 0 转正）
 _ACTIVATION_LAST_DATE = None
 _ACTIVATION_BASE = "https://www.workbuddy.cn"  # 网页端 console 链路（关客户端仍生效）
-_ACTIVATION_MODEL = "hy4flash"  # 桌面快速问答模型 id（阁主指定 Hy4 flash）
+_ACTIVATION_MODELS_PATH = "/enterprises/personal/models"  # 相对 cfg["api_base"]，动态派生不硬编
 _ACTIVATION_UA = "WorkBuddy/5.12.3 WorkBuddy/5.12.3 CLI/2.165.0"
 _ACTIVATION_PROMPT = "你好，请简短回复一句话。"
+_ACTIVATION_CACHE_KEY = "activation_model_cache"  # runtime.json 持久化模型候选缓存键
+_ACTIVATION_FETCH_RETRIES = 3  # 接口失败重试次数（首试+3=最多4次；每次间隔 _FETCH_WAIT 秒）
+_ACTIVATION_FETCH_WAIT = 30
+_ACTIVATION_REPORT_BACKOFF = 3  # 上报未达标后退避秒数；复用原 rid/mid 补发（拟真：撞限流等一下重试同一事件）
 
 note = make_note()  # 插件私有去重实例（工厂由 make_ctx 注入，独立闭包）
+
+
+def _model_rate(credits):
+    """从 credits 文本解析倍率浮点（容错 'x0.03'/'0.03 credits'）；不可解析返回 None。"""
+    m = re.search(r"x?([0-9]+(?:\.[0-9]+)?)", str(credits or ""))
+    return float(m.group(1)) if m else None
+
+
+def _model_pool(models, allowed):
+    """候选池 = 有可解析倍率 ∩ (allowed 为 None 时不限 / 否则在 cli 白名单内)。"""
+    return [m for m in (models or [])
+            if m.get("id") and (allowed is None or m.get("id") in allowed)
+            and _model_rate(m.get("credits")) is not None]
+
+
+def _choose_lowest_model(models, allowed=None):
+    """按 (倍率升序, id 降序) 选最低倍率模型，返回 (id, name)；无候选返回 None。
+
+    allowed=None 表示输入已是候选池、不再过滤。
+    纯函数、无副作用，便于单测。
+    """
+    pool = []
+    for m in _model_pool(models, allowed):
+        mid = str(m["id"])
+        rate = _model_rate(m.get("credits"))
+        pool.append((rate, mid, str(m.get("name") or mid)))
+    if not pool:
+        return None
+    pool.sort(key=lambda x: x[1], reverse=True)  # 先 id 降序
+    pool.sort(key=lambda x: x[0])                # 再倍率升序（稳定排序，同倍率保持 id 降序）
+    _, mid, name = pool[0]
+    return mid, name
+
+
+def _norm_models(models):
+    """规范化缓存比对基准：只保留 (id,name,credits) 并按 id 排序，JSON 串稳定可比。"""
+    items = [{"id": str(m.get("id") or ""), "name": str(m.get("name") or ""),
+              "credits": str(m.get("credits") or "")} for m in models or []]
+    items.sort(key=lambda x: x["id"])
+    return json.dumps(items, ensure_ascii=False, sort_keys=True)
+
+
+def _cache_models(cfg, candidates):
+    """仅在候选列表变化时写 runtime.json 缓存并刷新 batch_updated_at；相同则整对象跳过。"""
+    old = cfg.get(_ACTIVATION_CACHE_KEY) or {}
+    if isinstance(old, dict) and _norm_models(old.get("models")) == _norm_models(candidates):
+        return False
+    _save_config({_ACTIVATION_CACHE_KEY: {
+        "models": list(candidates or []),
+        "batch_updated_at": int(datetime.datetime.now().timestamp() * 1000),
+    }})
+    return True
+
+
+def _pick_activation_model(cfg, token, uid, domain, headers):
+    """动态选激活模型：拉 models 接口 → 写缓存 → 失败重试 → 全败读缓存兜底。
+
+    返回 (model_id, model_name, from_cache)。
+    接口全败且无缓存返回 (None, None, False)——由调用方日志+弹窗、放弃本次。
+    """
+    path = str(cfg.get("api_base") or "https://copilot.tencent.com/v2").rstrip("/") \
+        + _ACTIVATION_MODELS_PATH
+    candidates = []
+    for attempt in range(_ACTIVATION_FETCH_RETRIES + 1):
+        if attempt:
+            time.sleep(_ACTIVATION_FETCH_WAIT)
+        try:
+            code, text = get(path, token, uid, domain, headers)
+            data = (json.loads(text) or {}).get("data") or {} if code == 200 else {}
+            cli = next((a for a in (data.get("agents") or [])
+                        if a.get("name") == "cli"), {})
+            candidates = _model_pool(data.get("models"),
+                                     set(cli.get("models") or []))
+        except Exception as e:
+            log("activation models fetch ERROR %s: %s" % (type(e).__name__, e))
+            candidates = []
+        if candidates:
+            break
+    chosen = _choose_lowest_model(candidates)
+    if chosen:
+        _cache_models(cfg, candidates)
+        return chosen[0], chosen[1], False
+
+    # 全败 → 读缓存兜底（缓存内即候选池，无需再过滤 allowed）
+    cached = cfg.get(_ACTIVATION_CACHE_KEY) or {}
+    cached_models = cached.get("models") if isinstance(cached, dict) else None
+    chosen = _choose_lowest_model(cached_models)
+    if chosen:
+        log("activation 用缓存模型兜底: %s" % chosen[0])
+        return chosen[0], chosen[1], True
+    return None, None, False
+
 
 def _activity_fetch(cfg, token, uid, domain, paths, timeout=15, full=False):
     """遍历候选路径取 heatmap 数据。
@@ -64,6 +162,13 @@ def _activity_fetch(cfg, token, uid, domain, paths, timeout=15, full=False):
         elif code in (401, 403) or code == 0:
             return "auth", None
     return "missing", None
+
+
+def _score_gain_ok(s0, s1):
+    """激活计分判据：S1-S0>0 才算点亮；读不到(None)/bool/非数值按未加分处理。"""
+    if isinstance(s1, bool) or not isinstance(s1, (int, float)):
+        return False
+    return (s1 - s0) > 0
 
 
 def _streak_fetch(cfg, identity):
@@ -385,6 +490,17 @@ def _activation_do(cfg, identity):
     base = _ACTIVATION_BASE
     headers = _activation_headers(token, uid, domain)
 
+    # ⓪ 动态选模（models 接口→缓存→兜底）；无模型可用则日志+弹窗、放弃本次
+    model_id, model_name, from_cache = _pick_activation_model(
+        cfg, token, uid, domain, headers)
+    if not model_id:
+        msg = "活跃度激活失败：模型列表拉取失败且无可用缓存，请检查网络后重试"
+        _alert("签到激活", msg, "activation")
+        _tray_balloon("签到激活", msg)
+        return False
+    log("activation model picked: %s (%s) from_cache=%s" %
+        (model_id, model_name, from_cache))
+
     # ① 建会话
     conv_name = "daily-activate-" + datetime.date.today().isoformat()
     body1 = json.dumps({"name": conv_name + "-" + new_client_token()[:8]}).encode("utf-8")
@@ -402,10 +518,7 @@ def _activation_do(cfg, identity):
         log("activation ABORT（无会话 id）")
         return False
 
-    # ② chat/completions 流式读到 [DONE]
-    chat_body = json.dumps({"messages": [{"role": "user", "content": _ACTIVATION_PROMPT}],
-                            "model": _ACTIVATION_MODEL, "stream": True,
-                            "conversationId": conv_id}).encode("utf-8")
+    # ② chat/completions 流式读到 [DONE]（成败均不阻断 step3 上报）
     sse_headers = _activation_headers(token, uid, domain,
                                       {"Accept": "text/event-stream"})
     state = {"mid": "", "done": False, "reply": ""}
@@ -429,48 +542,90 @@ def _activation_do(cfg, identity):
             pass
         return False
 
-    c2 = post_stream(base + "/console/chat/completions",
-                     token, uid, domain, sse_headers, chat_body, _on_line)
-    log("activation step2 chat HTTP=%s done=%s mid=%s" %
-        (c2, state["done"], state["mid"]))
-    if c2 != 200 or not (state["done"] or state["mid"]):
-        log("activation step2 FAILED，中止上报")
-        return False
+    def _send_chat(model):
+        body = json.dumps({"messages": [{"role": "user", "content": _ACTIVATION_PROMPT}],
+                           "model": model, "stream": True,
+                           "conversationId": conv_id}).encode("utf-8")
+        return post_stream(base + "/console/chat/completions",
+                           token, uid, domain, sse_headers, body, _on_line)
 
-    # ③ /v2/report 三类事件上报（活跃计分关键）
-    now_ms = int(datetime.datetime.now().timestamp() * 1000)
-    rid = "cmb-" + new_client_token()
+    def _chat_ok(code):
+        return code == 200 and (state["done"] or state["mid"])
+
+    c2 = _send_chat(model_id)
+    log("activation step2 chat model=%s HTTP=%s done=%s mid=%s" %
+        (model_id, c2, state["done"], state["mid"]))
+    # 上报解耦：step2 成败均继续 step3（mid 空则合成）；限流/失败不影响计分，不换模型重试
+    if not _chat_ok(c2):
+        log("activation step2 FAILED（限流/失败不加分也不减分），仍继续上报（解耦保计分）")
+
+    # ③ /v2/report 三类事件上报（活跃计分关键）；判据＝读回 score 增量 S1-S0>0
     common = {"userId": uid, "userNickname": "", "ideName": "web-Agents",
               "ideType": "web-Agents", "mode": "CLOUD", "userAgent": _ACTIVATION_UA,
               "os": "Win32", "timezone": "Asia/Shanghai"}
+
+    def _send_report(rid, mid, now_ms):
+        events = [
+            {"eventCode": "chat_request_send", "timestamp": now_ms, "reportDelay": 0,
+             **common, "mode": "craft", "conversationId": conv_id, "requestId": rid,
+             "requestModelId": model_id, "requestModelName": model_name,
+             "inputLength": len(_ACTIVATION_PROMPT), "customAgentName": ""},
+            {"eventCode": "chat_request_response", "timestamp": now_ms + 100,
+             "reportDelay": 0, **common, "conversationId": conv_id, "requestId": rid,
+             "requestModelId": model_id, "requestModelName": model_name,
+             "toolCallCount": 0, "inputToken": max(1, len(_ACTIVATION_PROMPT) // 4),
+             "outputToken": max(1, len(state["reply"]) // 4),
+             "totalToken": max(2, (len(_ACTIVATION_PROMPT) + len(state["reply"])) // 4)},
+            {"eventCode": "chat_message_send", "timestamp": now_ms + 50,
+             "reportDelay": 0, **common, "conversationId": conv_id, "requestId": rid,
+             "messageId": mid, "requestModelId": model_id,
+             "requestModelName": model_name, "historyCount": 1,
+             "isContextTruncated": False, "currentStepCount": 1, "traceId": rid,
+             "rootRequestId": rid, "parentConversationId": conv_id,
+             "agentName": "cli", "agentType": "main"},
+        ]
+        body = json.dumps(events).encode("utf-8")
+        code, txt = post(base + "/v2/report", token, uid, domain, headers, body=body)
+        log("activation step3 report HTTP=%s RAW: %s" % (code, txt))
+        return code
+
+    def _score_after_report(delay=0.2):
+        """上报后读回活跃分 S1：先等 delay 秒让服务端事件计分刷新，再取 today.score。"""
+        time.sleep(delay)
+        kind2, t2 = _activity_fetch(cfg, token, uid, domain, paths)
+        if kind2 == "ok" and isinstance(t2, dict):
+            return t2.get("score")
+        return None
+
+    s0 = score  # 进入激活前读到的活跃分（此处必 <=0）
+
+    def _try_report(rid, mid, tag):
+        """上报一次并读回分数判 S1-S0>0；HTTP 结果不再作判据（429 也可能已计分）。"""
+        code = _send_report(rid, mid, int(datetime.datetime.now().timestamp() * 1000))
+        s1 = _score_after_report()
+        ok = _score_gain_ok(s0, s1)
+        log("activation %s 校验 HTTP=%s S0=%s S1=%s 达标=%s" % (tag, code, s0, s1, ok))
+        return ok
+
+    rid = "cmb-" + new_client_token()
     mid = state["mid"] or ("cmb-" + new_client_token())
-    events = [
-        {"eventCode": "chat_request_send", "timestamp": now_ms, "reportDelay": 0,
-         **common, "mode": "craft", "conversationId": conv_id, "requestId": rid,
-         "requestModelId": _ACTIVATION_MODEL, "requestModelName": "Hy4 flash",
-         "inputLength": len(_ACTIVATION_PROMPT), "customAgentName": ""},
-        {"eventCode": "chat_request_response", "timestamp": now_ms + 100,
-         "reportDelay": 0, **common, "conversationId": conv_id, "requestId": rid,
-         "requestModelId": _ACTIVATION_MODEL, "requestModelName": "Hy4 flash",
-         "toolCallCount": 0, "inputToken": max(1, len(_ACTIVATION_PROMPT) // 4),
-         "outputToken": max(1, len(state["reply"]) // 4),
-         "totalToken": max(2, (len(_ACTIVATION_PROMPT) + len(state["reply"])) // 4)},
-        {"eventCode": "chat_message_send", "timestamp": now_ms + 50,
-         "reportDelay": 0, **common, "conversationId": conv_id, "requestId": rid,
-         "messageId": mid, "requestModelId": _ACTIVATION_MODEL,
-         "requestModelName": "Hy4 flash", "historyCount": 1,
-         "isContextTruncated": False, "currentStepCount": 1, "traceId": rid,
-         "rootRequestId": rid, "parentConversationId": conv_id,
-         "agentName": "cli", "agentType": "main"},
-    ]
-    body3 = json.dumps(events).encode("utf-8")
-    c3, t3 = post(base + "/v2/report", token, uid, domain, headers, body=body3)
-    log("activation step3 report HTTP=%s RAW: %s" % (c3, t3))
-    if c3 != 200:
-        log("activation step3 FAILED")
-        return False
-    log("【活跃度激活成功】完整对话链路已送达，消息 id=%s" % mid, tag="activation")
-    return True
+    if _try_report(rid, mid, "首报"):
+        log("【活跃度激活成功】计分已增加 S0=%s，消息 id=%s" % (s0, mid), tag="activation")
+        return True
+
+    # 未达标（含 429/未送达/计分未刷新）→ 退避后复用同一 rid/mid 补发一次：
+    # 真人/定时任务撞限流会等一下重试同一事件，不换新事件 id——避免"机器刷分"特征。
+    time.sleep(_ACTIVATION_REPORT_BACKOFF)
+    if _try_report(rid, mid, "退避补发"):
+        log("【活跃度激活成功·补发】计分已增加 S0=%s" % s0, tag="activation")
+        return True
+
+    # 两次上报后 score 均未增加 → 日志+弹窗提醒，不静默吞失败
+    log("activation FAILED（两次上报后 S1-S0 均未>0，S0=%s）" % s0)
+    _alert("签到激活提醒", "活跃度激活失败：活跃分未增长，请稍后于下一机会点重试。",
+           "activation")
+    _tray_balloon("签到激活提醒", "活跃度激活失败，请稍后重试。")
+    return False
 
 
 def _activation_tick(cfg):
