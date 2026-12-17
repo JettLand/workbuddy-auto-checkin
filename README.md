@@ -2,7 +2,7 @@
 
 > Windows 下 WorkBuddy 每日积分签到的独立后台常驻程序，不依赖客户端运行、不内置签到、不用自动化任务。
 
-- 版本 **v5.2.0** · 许可 **MIT** · 平台 Windows 10 / 11
+- 版本 **v5.2.1** · 许可 **MIT** · 平台 Windows 10 / 11
 - 接口字段语义、判据与取值见同目录 [`WorkBuddy接口字段速查表.md`](WorkBuddy接口字段速查表.md)，本文不重复。
 
 ---
@@ -63,7 +63,7 @@ host/
 ├─ gui/                  GUI 层（单向无环：state/win32 → settings/log_view/search/tray → layout → bootstrap）
 ├─ plugins/              业务插件（各模块 SPEC 自声明 + depends_on 偏序 + 能力校验；底座能力由 make_ctx 注入）
 │   └─ renewal(续期) / field_probe(字段采样·probe) / checkin(签到) / growth(激活+补登兑换) / buddy_box(开盲盒)
-├─ tests/                机检：test_modularity.py(25) + test_share_build.py(7) + test_behavior.py(31)
+├─ tests/                机检：test_modularity.py(25) + test_share_build.py(7) + test_behavior.py(33)
 ├─ state/runtime.json    运行时覆盖层（不入库）
 └─ logs/                 daemon.log（业务）/ host.log（GUI），不入库
 share-build/             分享版构筑器（build.py + BUILD.md）

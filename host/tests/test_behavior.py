@@ -395,6 +395,44 @@ class ActivationScoreGateTests(unittest.TestCase):
         self.assertEqual(len(bodies), 2)  # 首报未送达也触发重发
         self.g["_alert"].assert_called_once()
 
+    def test_score_gain_text_readable(self):
+        """活跃分文案可读：有效分显示 X→Y(+Z)，读不到显示『未读到』，不暴露 S0/S1。"""
+        f = self.g["_score_gain_text"]
+        self.assertEqual(f(0, 2), "活跃分 0→2（+2）")
+        self.assertEqual(f(76, 78), "活跃分 76→78（+2）")
+        self.assertEqual(f(0, None), "活跃分 0→未读到")
+        self.assertEqual(f(0, 1), "活跃分 0→1（+1）")
+        self.assertEqual(f(0, 3), "活跃分 0→3（+3）")
+        self.assertEqual(f(3, 1), "活跃分 3→1（-2）")  # 负增量不出「+-」
+        self.assertNotIn("+-", f(3, 1))
+        for text in (f(0, 2), f(0, None)):
+            self.assertNotIn("S0", text)
+            self.assertNotIn("S1", text)
+
+    def test_success_log_shows_actual_score(self):
+        """成功日志显示读回的实际分（0→2），不再打印 S0=0，全程无 S0/S1 黑话。"""
+        self._patch_env(scores=[0, 2], report_codes=[200])
+        logs = []
+
+        def rec(msg, *a, **k):
+            logs.append(msg)
+
+        with mock.patch.dict(self.g, {"log": rec}):
+            ok = self.g["_activation_do"](self._cfg(), ("t", "u", "d"))
+        self.assertTrue(ok)
+        success = [x for x in logs if "活跃度激活成功" in x]
+        self.assertEqual(len(success), 1)
+        self.assertIn("0→2", success[0])
+        self.assertIn("+2", success[0])
+        joined = "\n".join(logs)
+        self.assertNotIn("S0=", joined)
+        self.assertNotIn("S1=", joined)
+        # 校验日志只报诊断结论，不重复输出分数明细（分数只在成功日志出现）。
+        checks = [x for x in logs if x.startswith("activation 首报")]
+        self.assertEqual(len(checks), 1)
+        self.assertIn("校验通过", checks[0])
+        self.assertNotIn("→", checks[0])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

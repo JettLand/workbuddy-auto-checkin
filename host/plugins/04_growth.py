@@ -171,6 +171,20 @@ def _score_gain_ok(s0, s1):
     return (s1 - s0) > 0
 
 
+def _score_gain_text(s0, s1):
+    """把激活前后活跃分渲染成用户可读文案，供日志展示。
+
+    - 读到有效分：用『活跃分 X→Y（+Z）』，X=激活前、Y=实际读回、Z=增量；
+      不暴露 S0/S1 等内部黑话。
+    - 读不到(None)/bool/非数值：『活跃分 X→未读到』，不伪造数值。
+    """
+    if isinstance(s1, bool) or not isinstance(s1, (int, float)):
+        return "活跃分 %s→未读到" % s0
+    # %+d/%+f 自带正负号：正 +2、负 -2、零 +0，避免出现「+-2」。
+    sign = "%+d" % (s1 - s0) if isinstance(s1 - s0, int) else "%+f" % (s1 - s0)
+    return "活跃分 %s→%s（%s）" % (s0, s1, sign)
+
+
 def _streak_fetch(cfg, identity):
     """GET 连登状态 streak，返回 (code, data)。
 
@@ -600,28 +614,37 @@ def _activation_do(cfg, identity):
     s0 = score  # 进入激活前读到的活跃分（此处必 <=0）
 
     def _try_report(rid, mid, tag):
-        """上报一次并读回分数判 S1-S0>0；HTTP 结果不再作判据（429 也可能已计分）。"""
+        """上报一次并读回分数判 S1-S0>0；HTTP 结果不再作判据（429 也可能已计分）。
+
+        返回 (ok, s1)：s1 为读回的实际活跃分，供成功日志展示真实分数。
+        """
         code = _send_report(rid, mid, int(datetime.datetime.now().timestamp() * 1000))
         s1 = _score_after_report()
         ok = _score_gain_ok(s0, s1)
-        log("activation %s 校验 HTTP=%s S0=%s S1=%s 达标=%s" % (tag, code, s0, s1, ok))
-        return ok
+        # 校验日志只报诊断结论；分数明细由成功/失败日志各展示一次，避免相邻两行重复。
+        result = "校验通过" if ok else "计分未增长"
+        log("activation %s %s（HTTP=%s）" % (tag, result, code))
+        return ok, s1
 
     rid = "cmb-" + new_client_token()
     mid = state["mid"] or ("cmb-" + new_client_token())
-    if _try_report(rid, mid, "首报"):
-        log("【活跃度激活成功】计分已增加 S0=%s，消息 id=%s" % (s0, mid), tag="activation")
+    ok1, s1 = _try_report(rid, mid, "首报")
+    if ok1:
+        log("【活跃度激活成功】%s，消息 id=%s" %
+            (_score_gain_text(s0, s1), mid), tag="activation")
         return True
 
     # 未达标（含 429/未送达/计分未刷新）→ 退避后复用同一 rid/mid 补发一次：
     # 真人/定时任务撞限流会等一下重试同一事件，不换新事件 id——避免"机器刷分"特征。
     time.sleep(_ACTIVATION_REPORT_BACKOFF)
-    if _try_report(rid, mid, "退避补发"):
-        log("【活跃度激活成功·补发】计分已增加 S0=%s" % s0, tag="activation")
+    ok2, s1 = _try_report(rid, mid, "退避补发")
+    if ok2:
+        log("【活跃度激活成功·补发】%s" % _score_gain_text(s0, s1), tag="activation")
         return True
 
     # 两次上报后 score 均未增加 → 日志+弹窗提醒，不静默吞失败
-    log("activation FAILED（两次上报后 S1-S0 均未>0，S0=%s）" % s0)
+    log("activation FAILED（两次上报后活跃分均未增长，%s）" %
+        _score_gain_text(s0, s1))
     _alert("签到激活提醒", "活跃度激活失败：活跃分未增长，请稍后于下一机会点重试。",
            "activation")
     _tray_balloon("签到激活提醒", "活跃度激活失败，请稍后重试。")
