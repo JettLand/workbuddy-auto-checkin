@@ -43,19 +43,22 @@ checkin-secure-build/             产物目录（平级，不入 git）
 
 ## 四、前置依赖
 
-Python 解释器需装 `nuitka`（缺则 `build.py` 打印安装命令、不假装成功）。Cython 可选。C 编译器：实测可用路径为 **Visual Studio Build Tools 2026**（MSVC 14.52 + Windows SDK 10.0.26100），Nuitka 内置 SCons 自动识别；MinGW64 不支持本机 Python 3.13，zig 路径实测缺 SDK 头文件不通。
+Python 解释器需装 `nuitka`（缺则 `build.py` 打印安装命令、不假装成功）。**强烈建议装 `zstandard`**（或 `pip install "nuitka[onefile]"`）：缺它时 onefile 只做无压缩打包，含 cryptography 的产物约 37MB；装上后 Nuitka 自动启用 payload 压缩（实测压缩率 27.17%，产物约 9.8MB），体积差近 4 倍，且不影响功能。Cython 可选。C 编译器：实测可用路径为 **Visual Studio Build Tools 2026**（MSVC 14.52 + Windows SDK 10.0.26100），Nuitka 内置 SCons 自动识别；MinGW64 不支持本机 Python 3.13，zig 路径实测缺 SDK 头文件不通（异地 Python 3.11 环境则用缓存的 MinGW64 gcc 15.2.0，可正常编译）。
 
 **踩坑**：Nuitka 的 MSVC 环境缓存若首次在 `reg.exe` 被拦截时写坏（`%LOCALAPPDATA%/Nuitka/Nuitka/Cache/scons-msvc-config/content-14.5.json` 里 SDK 路径为空），后续一直命中坏环境报 `Windows SDK must be installed`；删除该缓存让 Nuitka 重建即可。含 cryptography 触发 `onefile_dll_mode`，中文路径下 `getWindowsShortPathName` 转换 def 文件失败报 `LNK1104`，故输出到 `tempfile.mkdtemp()` 纯 ASCII 目录编译再拷回 `dist/`。
 
 ## 五、用法
 
 ```
-PY="C:/Users/admin/.workbuddy/binaries/python/envs/default/Scripts/python.exe"
+PY="<装了 nuitka + zstandard + cryptography 的 Python 解释器绝对路径>"
 "$PY" share-build/build.py           # 一条龙：sync -> patch -> cython -> nuitka -> verify
 "$PY" share-build/build.py sync      # 仅从真源拉取白名单到 .work/（覆盖、幂等）
 "$PY" share-build/build.py patch     # 仅静态化改造（失败即停）
+"$PY" share-build/build.py nuitka    # 编译 exe（需 C 编译器 + zstandard）
 "$PY" share-build/build.py verify    # 校验产物与无明文泄漏
 ```
+
+`PY` 按本机实际解释器填写（勿硬编码某台机器的用户目录）；本机可用 `py -0p` 或 `where python` 定位。
 
 **每次主仓源码更新后**：直接跑 `build.py`，`sync` 从真源拉最新白名单、`patch` 重新改造，产物自动更新——无需手搓副本。若源码改到 patch 锚点所在行（入口/注入/路径基准），`patch` 会报"锚点异常"并停——此时需同步更新 `build.py` 的 `PATCH_RULES`（唯一需人工介入的情况，属结构性变更，理应复核）。
 
