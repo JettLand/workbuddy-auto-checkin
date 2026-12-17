@@ -583,6 +583,10 @@ class TestModularity(unittest.TestCase):
             self.assertEqual(w._LAST_IDENTITY_SOURCE, "memory-jwt")
         finally:
             base._LAST_IDENTITY_SOURCE = old
+        # 登录态双路径仲裁：真源函数与文件名常量单一可发现（客户端仲裁复刻）
+        self.assertTrue(callable(getattr(base, "_resolve_auth_file", None)),
+                        "登录态仲裁真源缺失")
+        self.assertEqual(getattr(base, "AUTH_BASENAME", None), "workbuddy-desktop.info")
         # 工厂每次返回独立去重表
         from core.plugin_helpers import make_note
         self.assertIsNot(make_note(), make_note(), "make_note 须返回独立闭包")

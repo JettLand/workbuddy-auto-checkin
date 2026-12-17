@@ -2,7 +2,7 @@
 
 > Windows 下 WorkBuddy 每日积分签到的独立后台常驻程序，不依赖客户端运行、不内置签到、不用自动化任务。
 
-- 版本 **v5.1.0** · 许可 **MIT** · 平台 Windows 10 / 11
+- 版本 **v5.2.0** · 许可 **MIT** · 平台 Windows 10 / 11
 - 接口字段语义、判据与取值见同目录 [`WorkBuddy接口字段速查表.md`](WorkBuddy接口字段速查表.md)，本文不重复。
 
 ---
@@ -36,7 +36,7 @@ doctor 的 6 项检测内联于 `host/doctor.py`（`CHECKS` 列表），串行�
 
 配置两层：`host/defaults.py` 的 `DEFAULT_CONFIG`（唯一静态种子，入库，不可派生）→ `host/state/runtime.json`（运行时覆盖层，不入库，存图灵盾发现缓存与设置页写回）。读时种子起步、runtime 同名键覆盖；runtime 损坏/缺失自动跳过。所有写回一律进 runtime，绝不改静态种子。三个运行时派生键（`turing_addon_dir` / `turing_product_version` / `autostart_background`）不入种子。
 
-覆盖层路径可用 `WB_CHECKIN_RUNTIME` 覆盖（默认 `host/state/runtime.json`）；图灵扩展目录 `WB_CHECKIN_TURING_ADDON`、图灵 node 路径 `WB_CHECKIN_NODE`、密钥缓存 `WB_CHECKIN_KEYCACHE`、凭据主目录 `WB_CHECKIN_LOCALAPPDATA`（派生凭据文件路径，优先于系统 `LOCALAPPDATA`）亦可覆盖。令牌不落盘，落盘仅经 DPAPI 加密的 32 字节派生密钥。全部覆盖项可用 `python host/doctor.py` 的 `env` 项查看。
+覆盖层路径可用 `WB_CHECKIN_RUNTIME` 覆盖（默认 `host/state/runtime.json`）；图灵扩展目录 `WB_CHECKIN_TURING_ADDON`、图灵 node 路径 `WB_CHECKIN_NODE`、密钥缓存 `WB_CHECKIN_KEYCACHE`、凭据主目录 `WB_CHECKIN_LOCALAPPDATA`（派生旧版凭据路径，优先于系统 `LOCALAPPDATA`）亦可覆盖。登录态文件默认按客户端双路径仲裁：新路径 `<WORKBUDDY_CONFIG_DIR 或 ~/.workbuddy>/auth/workbuddy-desktop.info`（有文件态或 `.migrated`/`.logged-out` 标记则优先），否则回退旧版 `LOCALAPPDATA` 路径；可用 `WB_CHECKIN_AUTH_FILE` 直接指定完整路径（最高优先），`WORKBUDDY_CONFIG_DIR` 强制新路径基准。令牌不落盘，落盘仅经 DPAPI 加密的 32 字节派生密钥。全部覆盖项可用 `python host/doctor.py` 的 `env` 项查看。
 
 入口与必需清单内联于冻结的 `boot.py`（`DEFAULT_ENTRY` / `DEFAULT_REQUIRED`），已不作为配置项；缺文件 fail-closed 退出 2，改引导清单须改 boot.py 并重打包。
 
@@ -63,7 +63,7 @@ host/
 ├─ gui/                  GUI 层（单向无环：state/win32 → settings/log_view/search/tray → layout → bootstrap）
 ├─ plugins/              业务插件（各模块 SPEC 自声明 + depends_on 偏序 + 能力校验；底座能力由 make_ctx 注入）
 │   └─ renewal(续期) / field_probe(字段采样·probe) / checkin(签到) / growth(激活+补登兑换) / buddy_box(开盲盒)
-├─ tests/                机检：test_modularity.py(25) + test_share_build.py(7) + test_behavior.py(24)
+├─ tests/                机检：test_modularity.py(25) + test_share_build.py(7) + test_behavior.py(31)
 ├─ state/runtime.json    运行时覆盖层（不入库）
 └─ logs/                 daemon.log（业务）/ host.log（GUI），不入库
 share-build/             分享版构筑器（build.py + BUILD.md）

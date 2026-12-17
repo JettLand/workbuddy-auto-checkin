@@ -13,12 +13,63 @@ import time
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 HOME = os.path.expanduser("~")
-# 项目级覆盖优先于系统 LOCALAPPDATA（凭据主路径 AUTH_FILE 由此派生）。
+# 旧版凭据主目录基准（密钥缓存仍由此派生）；显式覆盖优先于系统 LOCALAPPDATA。
 LOCAL = (os.environ.get("WB_CHECKIN_LOCALAPPDATA")
          or os.environ.get("LOCALAPPDATA")
          or os.path.join(HOME, "AppData", "Local"))
-AUTH_FILE = os.path.join(LOCAL, "CodeBuddyExtension", "Data", "Public", "auth",
-                         "workbuddy-desktop.info")
+
+# 登录态文件名：客户端新旧两处路径共用同一 basename（app.asar 解包实证
+# migrateLegacyWorkbuddyAuthStorage 以 os.path.basename(target) 派生 legacy 文件名）。
+AUTH_BASENAME = "workbuddy-desktop.info"
+
+
+def _resolve_auth_file(env=None, exists=None):
+    """登录态文件定位：复刻客户端 auth-storage-paths.resolveAuthFileForSyncRead 仲裁。
+
+    客户端 5.13.1 实测（app.asar 解包取证）：
+      - 新路径 target = <WORKBUDDY_CONFIG_DIR 或 ~/.workbuddy>/auth/<basename>；
+      - 旧路径 legacy = <LOCALAPPDATA>/CodeBuddyExtension/Data/Public/auth/<basename>；
+      - 客户端完成迁移后写 <target>.migrated 标记，活跃登录态落在新路径；
+      - 仲裁：target 有文件态(.info/.logged-out)或 .migrated 标记 → 用 target，否则回退 legacy。
+    本函数只读仲裁，不执行迁移：签到程序是消费者，不写客户端登录态文件。
+
+    优先级（显式覆盖 > 自动仲裁）：
+      1. WB_CHECKIN_AUTH_FILE：直接指定完整文件路径（最高优先逃生口）。
+      2. WB_CHECKIN_LOCALAPPDATA：强制旧路径基准（保持历史覆盖语义）。
+      3. WORKBUDDY_CONFIG_DIR：强制新路径基准（与客户端 runtime-context 对齐）。
+      4. 默认：按上述仲裁规则在新旧路径间选择。
+
+    参数 env/exists 仅供只读测试注入，生产调用取 os.environ / os.path.exists。
+    """
+    env = os.environ if env is None else env
+    exists = os.path.exists if exists is None else exists
+
+    direct = (env.get("WB_CHECKIN_AUTH_FILE") or "").strip()
+    if direct:
+        return os.path.expanduser(direct)
+
+    legacy_local = (env.get("WB_CHECKIN_LOCALAPPDATA")
+                    or env.get("LOCALAPPDATA")
+                    or os.path.join(HOME, "AppData", "Local"))
+    legacy = os.path.join(legacy_local, "CodeBuddyExtension", "Data", "Public",
+                          "auth", AUTH_BASENAME)
+    if env.get("WB_CHECKIN_LOCALAPPDATA"):
+        return legacy
+
+    config_dir = (env.get("WORKBUDDY_CONFIG_DIR") or "").strip()
+    if config_dir:
+        return os.path.join(os.path.expanduser(config_dir), "auth", AUTH_BASENAME)
+
+    target = os.path.join(HOME, ".workbuddy", "auth", AUTH_BASENAME)
+    same = (os.path.normcase(os.path.abspath(target))
+            == os.path.normcase(os.path.abspath(legacy)))
+    has_state = (exists(target)
+                 or exists(target + ".logged-out")
+                 or exists(target + ".migrated"))
+    return target if (has_state or same) else legacy
+
+
+AUTH_FILE = _resolve_auth_file()
 CACHE_FILE = os.environ.get("WB_CHECKIN_KEYCACHE") or os.path.join(
     LOCAL, "WorkBuddyCheckin", "keycache.json")
 
@@ -65,4 +116,4 @@ _PROC_EXACT = ("workbuddy-app.exe", "workbuddy.exe")  # 已实测映像名（v3.
 _LAST_PROC_DIAG = "未执行进程发现"  # 最近一次 _pids 结果，随密钥错误冒泡供排障
 
 
-__all__ = ['AESGCM', 'AUTH_FILE', 'CACHE_FILE', 'HOME', 'LOCAL', '_B64_32', '_BLOB', '_DRIFT_MARKERS', '_JWT_RE', '_LAST_IDENTITY_SOURCE', '_LAST_PROC_DIAG', '_MAX_SCAN', '_MBI', '_PROC_EXACT', '_PROTECT_ARGS', '_SIG_BYTES', '_c', '_k', 'base64', 'ctypes', 'hashlib', 'json', 'os', 're', 'subprocess', 'time', 'w']
+__all__ = ['AESGCM', 'AUTH_BASENAME', 'AUTH_FILE', 'CACHE_FILE', 'HOME', 'LOCAL', '_B64_32', '_BLOB', '_DRIFT_MARKERS', '_JWT_RE', '_LAST_IDENTITY_SOURCE', '_LAST_PROC_DIAG', '_MAX_SCAN', '_MBI', '_PROC_EXACT', '_PROTECT_ARGS', '_SIG_BYTES', '_c', '_k', '_resolve_auth_file', 'base64', 'ctypes', 'hashlib', 'json', 'os', 're', 'subprocess', 'time', 'w']

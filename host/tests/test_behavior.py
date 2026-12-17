@@ -102,6 +102,62 @@ class EnvOverrideTests(unittest.TestCase):
         self.assertIn("Z:\\custom_local", p.stdout)
 
 
+class AuthFileResolveTests(unittest.TestCase):
+    """登录态双路径仲裁：复刻客户端 resolveAuthFileForSyncRead，纯注入无真实文件。"""
+
+    @classmethod
+    def setUpClass(cls):
+        from credential.base import _resolve_auth_file, AUTH_BASENAME, HOME
+        cls.f = staticmethod(_resolve_auth_file)
+        cls.base = AUTH_BASENAME
+        cls.target = os.path.join(HOME, ".workbuddy", "auth", AUTH_BASENAME)
+        cls.legacy = os.path.join(
+            os.path.join(HOME, "AppData", "Local"), "CodeBuddyExtension",
+            "Data", "Public", "auth", AUTH_BASENAME)
+
+    def test_direct_override_highest(self):
+        """WB_CHECKIN_AUTH_FILE 直接指定完整路径，压过其它所有覆盖。"""
+        env = {"WB_CHECKIN_AUTH_FILE": "D:/custom/state.info",
+               "WB_CHECKIN_LOCALAPPDATA": "Z:\\custom_local"}
+        self.assertEqual(self.f(env=env, exists=lambda p: True), "D:/custom/state.info")
+
+    def test_localappdata_override_forces_legacy(self):
+        """显式 WB_CHECKIN_LOCALAPPDATA 强制旧路径，即使新路径有文件态。"""
+        env = {"WB_CHECKIN_LOCALAPPDATA": "Z:\\custom_local",
+               "LOCALAPPDATA": "C:\\ignored"}
+        out = self.f(env=env, exists=lambda p: True)
+        self.assertIn("Z:\\custom_local", out)
+        self.assertIn(self.base, out)
+
+    def test_config_dir_override_forces_target(self):
+        """显式 WORKBUDDY_CONFIG_DIR 强制新路径基准（对齐客户端 runtime-context）。"""
+        env = {"WORKBUDDY_CONFIG_DIR": "D:\\wbcfg", "LOCALAPPDATA": "C:\\some"}
+        self.assertEqual(self.f(env=env, exists=lambda p: False),
+                         os.path.join("D:\\wbcfg", "auth", self.base))
+
+    def test_target_present_wins(self):
+        """默认无覆盖：新路径 .info 存在 → 用新路径。"""
+        out = self.f(env={}, exists=lambda p: p == self.target)
+        self.assertEqual(out, self.target)
+
+    def test_target_migrated_marker_wins(self):
+        """新路径仅 .migrated 标记存在（文件已删）→ 仍用新路径。"""
+        out = self.f(env={}, exists=lambda p: p == self.target + ".migrated")
+        self.assertEqual(out, self.target)
+
+    def test_target_logged_out_wins(self):
+        """新路径仅 .logged-out 标记存在 → 用新路径（客户端同语义）。"""
+        out = self.f(env={}, exists=lambda p: p == self.target + ".logged-out")
+        self.assertEqual(out, self.target)
+
+    def test_no_target_state_falls_back_legacy(self):
+        """新路径无任何文件态、无覆盖 → 回退旧路径（旧路径基准取 LOCALAPPDATA）。"""
+        out = self.f(env={"LOCALAPPDATA": "C:\\some"}, exists=lambda p: False)
+        expected = os.path.join(
+            "C:\\some", "CodeBuddyExtension", "Data", "Public", "auth", self.base)
+        self.assertEqual(out, expected)
+
+
 class PluginHelperByteEquivTests(unittest.TestCase):
     """v5 重构：helper 归一后 token 字节等价、note 去重行为等价。"""
 

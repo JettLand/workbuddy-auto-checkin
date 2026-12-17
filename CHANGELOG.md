@@ -4,6 +4,17 @@
 
 ---
 
+## v5.2.0（2026-12-17）
+
+**登录态双路径仲裁：跟随客户端迁移（新增能力，非破坏性）**
+
+- **背景**：客户端 5.13.1 解包（`app.asar`）实证登录态为新旧双路径 + 迁移标记机制——新路径 `<WORKBUDDY_CONFIG_DIR 或 ~/.workbuddy>/auth/workbuddy-desktop.info`，旧路径 `<LOCALAPPDATA>/CodeBuddyExtension/Data/Public/auth/workbuddy-desktop.info`；客户端迁移后写 `<新路径>.migrated`，活跃登录态落在新路径。本机分享版报「主登录态已过期/无 refreshToken 信封」即因程序只读旧路径、而活跃令牌已迁到新路径（内存密钥扫描实测可用，非算法问题）。
+- **仲裁复刻**：`credential/base.py` 新增单一真源 `_resolve_auth_file()`（只读仲裁，不写客户端文件），复刻客户端 `resolveAuthFileForSyncRead`：新路径有 `.info`/`.logged-out`/`.migrated` 文件态则取新路径，否则回退旧路径。`AUTH_FILE` 由该函数计算得出，符号契约不变（多模块静态 import 零改）。新增常量 `AUTH_BASENAME` 单一名。
+- **覆盖优先级**（显式 > 仲裁）：`WB_CHECKIN_AUTH_FILE` 直接指定完整路径（最高）；`WB_CHECKIN_LOCALAPPDATA` 强制旧路径基准（保持历史语义）；`WORKBUDDY_CONFIG_DIR` 强制新路径基准；否则自动仲裁。**未破坏既有 5 项覆盖**，`test_localappdata_override` 保持通过。
+- **机检扩展**：`test_behavior` 24→31（新增 7 项：直接覆盖最高优先、LOCALAPPDATA 强制旧路径、CONFIG_DIR 强制新路径、新路径文件态/迁移标记/登出标记各优先、无新态回退旧路径）；`test_modularity` 增仲裁真源与基础名常量断言。README 覆盖项说明随动（6 项口径）。
+- **边界**：`git diff` 证生产源码仅 `credential/base.py` + `defaults.py` 改动；`credential_store.py`/`store.py`/`crypto.py`/`scan.py` 及插件/核心零改；分享版构筑器白名单已含 `base.py`、无新锚点，构筑 sync 36 文件 + 11 patch 全命中零 fail-closed。版本真源 `defaults.APP_VERSION` 单点同步 README/CHANGELOG。推送由阁主手动。
+- **端到端实测**：本机副本取 `AUTH_FILE` 命中新路径、`get_identity()` 走 dpapi 主路成功取到有效令牌（令牌/密钥明文未输出）。
+
 ## v5.1.0（2026-12-17）
 
 **活跃度激活升级：模型动态选优 + 上报解耦（新增能力，非破坏性）**
