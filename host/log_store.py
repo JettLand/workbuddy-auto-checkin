@@ -97,8 +97,15 @@ def trim_logs():
 
 
 def append(name, msg):
-    """写入一行并 print(flush=True)；daemon 通道在当天首次写入前先裁剪。"""
+    """写入一行并 print(flush=True)；daemon 通道在当天首次写入前先裁剪。
+
+    WB_CHECKIN_LOG_STDOUT_ONLY=1 时只打印不落盘（测试态专用，避免测试桩数据
+    污染生产 daemon.log）；默认不设，生产行为逐字不变。
+    """
     global _LAST_TRIM_DATE
+    if os.environ.get("WB_CHECKIN_LOG_STDOUT_ONLY", "").strip():
+        print(stamp() + " " + msg, flush=True)
+        return
     if name == "daemon":
         try:
             today = datetime.date.today()

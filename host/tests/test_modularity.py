@@ -12,6 +12,8 @@ import sys
 import threading
 import unittest
 
+os.environ["WB_CHECKIN_LOG_STDOUT_ONLY"] = "1"  # 测试日志只打印不落盘
+
 HOST = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, HOST)
 

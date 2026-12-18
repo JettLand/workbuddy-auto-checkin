@@ -10,6 +10,8 @@ import shutil
 import tempfile
 import unittest
 
+os.environ["WB_CHECKIN_LOG_STDOUT_ONLY"] = "1"  # 测试日志只打印不落盘
+
 HOST = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # host/
 REPO = os.path.dirname(HOST)                                          # 源码库根
 BUILD_PY = os.path.join(REPO, "share-build", "build.py")
