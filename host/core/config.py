@@ -26,6 +26,13 @@ def _read_cfg():
             merged.update(data)
     except (OSError, ValueError):
         pass
+    # 端点覆盖逃生口：环境变量最高优先级，供青龙/容器等无持久化文件场景
+    # 在服务端端点漂移时免发版切换。原样赋值，消费点各自 rstrip("/")。
+    api_base = (os.environ.get("WB_CHECKIN_API_BASE") or "").strip()
+    if api_base:
+        merged["api_base"] = api_base
+        from urllib.parse import urlparse
+        log("api base -> " + (urlparse(api_base).netloc or api_base))
     return merged
 
 def _save_config(updates, cfg=None):

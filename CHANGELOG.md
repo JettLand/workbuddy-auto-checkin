@@ -4,6 +4,16 @@
 
 ---
 
+## v5.3.0（2026-12-19）
+
+**降级链回归补课 + 端点覆盖逃生口（新增能力，非破坏性）**
+
+- **缘起**：阁主四问研判 + 计划书复审取证。① `credential/crypto.py` 的 `_decrypt` 在 `AESGCM.decrypt` 抛 `InvalidTag`（AEAD 认证失败，密钥/信封协议漂移的一种形态）时不命中 `_DRIFT_MARKERS` 文案判据，主路 fail-closed 直接抛错、不触发既有的内存 JWT 降级——该形态穿透了降级链；② 降级机制 v3.7.0 真机实测过，但 67 项回归零覆盖，改坏无拦截；③ `api_base` 虽可经 runtime 覆盖，但无环境变量逃生口，青龙/容器等无持久化文件场景在端点漂移时无法免发版切换。
+- **修法**：`_decrypt` 捕获 `InvalidTag` 后 `raise RuntimeError(_DRIFT_MARKERS[0]) from exc`，包装成既有 drift 文案使 `get_identity` 的文案判据命中并走内存 JWT 降级；`get_identity`「非协议漂移原样抛」语义与 `scan.py` 判据零改（治本不放宽）。`config._read_cfg()` 在种子→runtime 覆盖之后增加最高优先级环境变量 `WB_CHECKIN_API_BASE`，非空即覆盖 `merged["api_base"]` 并记 `api base -> <host>`（只记 host，不记令牌与完整路径）；静态种子恒只读，10 处 `api_base` 消费点逐字未改。
+- **v1.0 探测吸附方案证伪**：复审取证确认 `daemon.main()` 无 token/凭据（探测点发不出 `http.get` 请求），且客户端 auth 文件仅 `auth.domain`（X-Domain 头）、无 endpoint/baseUrl 字段（无新端点发现源）——自动探测属治标且落不了地，订正为部署方显式覆盖的逃生口方案。
+- **机检扩展**：新增 `test_credential_drift.py` 12 项（漂移判据命中/不命中、InvalidTag 包装后命中、降级成功来源标记/失败报错/主路零降级、JWT 解析容错）+ `test_endpoint_override.py` 10 项（环境变量优先级链、种子只读、日志只记 host、消费点计数真值 10、无硬编码）。全套 67→89。
+- **边界**：仅 `crypto.py`/`config.py`/版本与文档 + 2 个新测试文件；`scan.py`/`daemon.py`/构筑器白名单/`checkin_paths` 零改，分享版无需重构筑。
+
 ## v5.2.1（2026-12-18）
 
 **激活日志可读化：活跃分展示真实读回值（表述修正，无能力变更）**

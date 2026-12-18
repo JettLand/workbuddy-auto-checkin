@@ -6,10 +6,11 @@ import ctypes
 import hashlib
 import json
 import os
+from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from . import base as _state
-from .base import CACHE_FILE, _BLOB, _c, _k
+from .base import CACHE_FILE, _DRIFT_MARKERS, _BLOB, _c, _k
 
 def _key_from_payload(payload):
     try:
@@ -89,7 +90,12 @@ def _decrypt(field, key):
     if env.get('suite') != 1 or env.get('keyId') != _key_id(key):
         raise RuntimeError('加密套件或密钥标识不匹配')
     body = base64.b64decode(env['ciphertext']) + base64.b64decode(env['authTag'])
-    plain = AESGCM(key).decrypt(base64.b64decode(env['nonce']), body, _aad(env['keyId']))
+    try:
+        plain = AESGCM(key).decrypt(base64.b64decode(env['nonce']), body, _aad(env['keyId']))
+    except InvalidTag as exc:
+        # AEAD 认证失败＝密钥/信封协议漂移的具体形态：包装成既有 drift 文案，
+        # 使 get_identity 的 _is_protocol_drift 判据命中并触发内存 JWT 降级。
+        raise RuntimeError(_DRIFT_MARKERS[0]) from exc
     return plain.decode('utf-8')
 
 __all__ = ['_key_from_payload', '_key_id', '_protect', '_unprotect', '_load_key', '_save_key', '_aad', '_envelope', '_decrypt']

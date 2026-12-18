@@ -2,7 +2,7 @@
 
 > Windows 下 WorkBuddy 每日积分签到的独立后台常驻程序，不依赖客户端运行、不内置签到、不用自动化任务。
 
-- 版本 **v5.2.1** · 许可 **MIT** · 平台 Windows 10 / 11
+- 版本 **v5.3.0** · 许可 **MIT** · 平台 Windows 10 / 11
 - 接口字段语义、判据与取值见同目录 [`WorkBuddy接口字段速查表.md`](WorkBuddy接口字段速查表.md)，本文不重复。
 
 ---
@@ -36,7 +36,7 @@ doctor 的检测项内联于 `host/doctor.py`（`CHECKS` 列表），串行只�
 
 配置两层：`host/defaults.py` 的 `DEFAULT_CONFIG`（唯一静态种子，入库，不可派生）→ `host/state/runtime.json`（运行时覆盖层，不入库，存图灵盾发现缓存与设置页写回）。读时种子起步、runtime 同名键覆盖；runtime 损坏/缺失自动跳过。所有写回一律进 runtime，绝不改静态种子。运行时派生键（`turing_addon_dir` / `turing_product_version` / `autostart_background`）不入种子。
 
-覆盖层路径可用 `WB_CHECKIN_RUNTIME` 覆盖（默认 `host/state/runtime.json`）；图灵扩展目录 `WB_CHECKIN_TURING_ADDON`、图灵 node 路径 `WB_CHECKIN_NODE`、密钥缓存 `WB_CHECKIN_KEYCACHE`、凭据主目录 `WB_CHECKIN_LOCALAPPDATA`（派生旧版凭据路径，优先于系统 `LOCALAPPDATA`）亦可覆盖。登录态文件默认按客户端双路径仲裁：新路径 `<WORKBUDDY_CONFIG_DIR 或 ~/.workbuddy>/auth/workbuddy-desktop.info`（有文件态或 `.migrated`/`.logged-out` 标记则优先），否则回退旧版 `LOCALAPPDATA` 路径；可用 `WB_CHECKIN_AUTH_FILE` 直接指定完整路径（最高优先），`WORKBUDDY_CONFIG_DIR` 强制新路径基准。令牌不落盘，落盘仅经 DPAPI 加密的 32 字节派生密钥。全部覆盖项可用 `python host/doctor.py` 的 `env` 项查看。
+覆盖层路径可用 `WB_CHECKIN_RUNTIME` 覆盖（默认 `host/state/runtime.json`）；接口基址可用 `WB_CHECKIN_API_BASE` 覆盖（最高优先，供无持久化文件场景在端点漂移时免发版切换，日志只记 host）；图灵扩展目录 `WB_CHECKIN_TURING_ADDON`、图灵 node 路径 `WB_CHECKIN_NODE`、密钥缓存 `WB_CHECKIN_KEYCACHE`、凭据主目录 `WB_CHECKIN_LOCALAPPDATA`（派生旧版凭据路径，优先于系统 `LOCALAPPDATA`）亦可覆盖。登录态文件默认按客户端双路径仲裁：新路径 `<WORKBUDDY_CONFIG_DIR 或 ~/.workbuddy>/auth/workbuddy-desktop.info`（有文件态或 `.migrated`/`.logged-out` 标记则优先），否则回退旧版 `LOCALAPPDATA` 路径；可用 `WB_CHECKIN_AUTH_FILE` 直接指定完整路径（最高优先），`WORKBUDDY_CONFIG_DIR` 强制新路径基准。令牌不落盘，落盘仅经 DPAPI 加密的 32 字节派生密钥。全部覆盖项可用 `python host/doctor.py` 的 `env` 项查看。
 
 入口与必需清单内联于冻结的 `boot.py`（`DEFAULT_ENTRY` / `DEFAULT_REQUIRED`），已不作为配置项；缺文件 fail-closed 退出 2，改引导清单须改 boot.py 并重打包。
 
@@ -109,7 +109,7 @@ share-build/             分享版构筑器（build.py + BUILD.md）
 - 令牌有服务端有效期：到期或轮换 at-rest 密钥后需客户端登录一次；每轮预检输出到期时刻与警告。
 - 设备令牌有效性以次日活动日历是否入账为准（服务端事后判定），缺卡第一时间弹泡。
 - 图灵盾参数缓存式自适应：有效直读，失效按「配置路径上溯→注册表→常见安装位置」发现并写回，全败退化为无令牌直发。
-- 端点漂移时从客户端 `app.asar` 扫描核实后更新 `checkin_paths`。
+- 端点漂移时优先用 `WB_CHECKIN_API_BASE` 或 runtime 的 `api_base` 覆盖（免发版、即时生效）；需更新路径清单时从客户端 `app.asar` 扫描核实后改 `checkin_paths`。
 
 ## 合规
 
