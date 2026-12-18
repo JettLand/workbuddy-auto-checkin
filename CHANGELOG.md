@@ -4,6 +4,14 @@
 
 ---
 
+## v5.4.0（2026-12-19）
+
+**告警连续失败收敛：连续 3 次才弹、成功即清零（行为变更，非破坏性）**
+
+- **缘起**：第二轮横向对比（88lin / L0NE-6 / xz0609 / tars1230 / ArkURL 等 + 本项目源码取证），阁主裁定改进1 选①进程内连续失败计数、阈值 3，改进2（doctor 认证级）选③不做。原 `orchestrator.py` 的 `token_invalid` / `verify missing` / `_retry_network` 全败各分支直接弹窗、无跨轮累积与成功恢复记录，偶发抖动也弹、连续失败反复弹。
+- **修法**：新增模块级 `_CONSEC_FAILS` / `_FAIL_ALERT_THRESHOLD=3` / `_FAIL_ALERTED` 与统一登记 `_note_outcome(code, alert_text=None)`——成功码（ok/already/already(server confirmed)）清零并记恢复日志，中性（inactive/None）忽略，失败累计达 3 且未告警时弹一次、之后不重复，成功清零后可重计。`verify_checkin` 失败但 result 仍 ok 的盲区显式登记 `verify_missing`，避免被当成功清零；`error` 只计数不弹，network 告警仍由 `_retry_network` 插件负责（不重复弹窗）。续签失败告警语义原样保留、独立于本计数。
+- **边界**：仅 `core/orchestrator.py` + 版本/文档 + 新增 `test_alert_dedup.py` 14 项；插件函数体 / `notify.py` / `daemon.py` / `credential/*` / 构筑白名单零改。计数仅内存、进程重启归零，不落盘。分享版因 `orchestrator.py` 在编译白名单需另立重构筑。全套 89→103。
+
 ## v5.3.0（2026-12-19）
 
 **降级链回归补课 + 端点覆盖逃生口（新增能力，非破坏性）**

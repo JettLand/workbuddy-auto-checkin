@@ -18,6 +18,38 @@ from . import plugins as _plugins
 # 续签去重状态唯一归属编排层（D9）：插件钩子只返回状态码，不自行弹窗去重。
 _RENEW_FAILED_ALERTED = False
 
+# 签到结果连续失败收敛（进程内、跨轮累积、不落盘；与续签去重 bool 完全独立）。
+_CONSEC_FAILS = 0
+_FAIL_ALERT_THRESHOLD = 3
+_FAIL_ALERTED = False
+
+# 结果分类常量（单一真源，测试与登记共用）
+_SUCCESS_CODES = ("ok", "already", "already (server confirmed)")
+_NEUTRAL_CODES = ("inactive", None)
+
+
+def _note_outcome(code, alert_text=None, alert_tag="consec"):
+    """登记一次签到结果：成功清零、中性忽略、失败累计达阈值才弹一次。
+
+    code 取 run_once 结果码或 "verify_missing"（verify_checkin 失败但 result 仍 ok 的盲区）。
+    alert_text 为 None 时只计数不弹——error 的 network 告警由 _retry_network 插件负责（红线2/4）。
+    令牌不落盘、不写日志正文；恢复仅记状态行。
+    """
+    global _CONSEC_FAILS, _FAIL_ALERTED
+    if code in _SUCCESS_CODES:
+        if _FAIL_ALERTED:
+            log("alert recovered: 连续失败后已恢复正常", tag="alert")
+        _CONSEC_FAILS = 0
+        _FAIL_ALERTED = False
+    elif code in _NEUTRAL_CODES:
+        return
+    else:
+        _CONSEC_FAILS += 1
+        if _CONSEC_FAILS >= _FAIL_ALERT_THRESHOLD and not _FAIL_ALERTED:
+            _FAIL_ALERTED = True
+            if alert_text:
+                _alert(APP_NAME, alert_text, alert_tag)
+
 
 def _renew_failed_alert():
     """续签失败即弹窗（B2）：不看天数，进程内按失败态去重一次。"""
@@ -62,6 +94,7 @@ def _run(trigger):
     try:
         cfg = _read_cfg()
         _RENEW_FAILED_ALERTED = False  # 每轮重置去重，允许跨轮/跨天再次提醒
+        verified_missing = False  # 本轮 verify 缺卡已登记，末尾不再按 ok 清零
 
         graph = _plugins.PLUGIN_GRAPH
         phase_ticks, guard_ticks, primary_tick, hooks = _collect(graph)
@@ -116,11 +149,13 @@ def _run(trigger):
 
         # 结果分派：hook 表驱动（替代原魔数 if 分支）
         if result == "token_invalid":
-            # force 已失败则只弹续签失败条（B2 合并去重）；否则弹旧文案
-            if not _RENEW_FAILED_ALERTED:
-                _alert(APP_NAME,
-                       "登录令牌在服务端已失效，今日签到未发出。"
-                       "请人工介入刷新登录态后重启本程序。", "token invalid")
+            # force 已失败则续签失败条已弹（B2 去重），此处只计数不叠加文案
+            if _RENEW_FAILED_ALERTED:
+                _note_outcome("token_invalid")
+            else:
+                _note_outcome("token_invalid",
+                              "登录令牌在服务端已失效，今日签到未发出。"
+                              "请人工介入刷新登录态后重启本程序。", "consec invalid")
             return
         hook = hooks.get(result)
         if hook and hook[1] == "plugin":
@@ -134,9 +169,15 @@ def _run(trigger):
                     log("verify -> ok (in activity calendar)")
                 else:
                     log("verify -> MISSING from activity calendar")
-                    _alert(APP_NAME,
-                           "今日签到可能未生效（活动日历缺卡），"
-                           "请打开客户端确认或使用补签卡。", "verify missing")
+                    # result 仍为 ok，须显式登记缺卡，避免末尾按成功清零（v1.1 订正）
+                    verified_missing = True
+                    _note_outcome("verify_missing",
+                                  "今日签到可能未生效（活动日历缺卡），"
+                                  "请打开客户端确认或使用补签卡。", "consec missing")
+
+        # 结果登记：verify 缺卡已在上方登记，其余出口在此统一记一次（error 不传文案、由插件弹）
+        if not verified_missing:
+            _note_outcome(result)
 
         # phase=normal（含 settle）：普通 tick 按 SPEC 的 switch 跑
         for phase in ("settle", "normal"):
