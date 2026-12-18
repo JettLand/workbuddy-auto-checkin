@@ -100,6 +100,34 @@ class TestShareBuild(unittest.TestCase):
         for banned in ("_seed_config", "WB_CHECKIN_CONFIG", 'DATA_FILES = ("config.json",)'):
             self.assertNotIn(banned, text, "构筑器残留 %s" % banned)
 
+    def test_T5b_onefile运行时基准护栏(self):
+        """治本护栏：代码行裸用 sys.executable/sys.frozen 必命中，注释提及不误伤。
+
+        Nuitka onefile 下 sys.executable 指临时解释器、不设 sys.frozen，
+        二者用于推导路径/命令必然失效。护栏 fail-closed 防未来回归。
+        """
+        self.assertEqual(self.b._scan_runtime_base('x = sys.executable\n'),
+                         ['x = sys.executable'])
+        self.assertEqual(
+            self.b._scan_runtime_base('if getattr(sys, "frozen", False):\n'),
+            ['if getattr(sys, "frozen", False):'])
+        # 注释中的说明文字（patch 规则自身也含）不得误伤
+        self.assertEqual(
+            self.b._scan_runtime_base('# Nuitka 不设 sys.frozen，sys.executable 是临时的\n'),
+            [])
+        # 多命中按行返回
+        self.assertEqual(
+            len(self.b._scan_runtime_base('a = sys.executable\nb = sys.frozen\n')), 2)
+
+    def test_T5c_settings自启动锚点属白名单(self):
+        """_autostart_cmd 所在 gui/settings.py 必须在编译白名单内（防 patch 打空）。"""
+        self.assertIn("gui/settings.py", self.b.PY_FILES)
+        rules = [old for name, old, new, _ in self.b.PATCH_RULES
+                 if name == "gui/settings.py"]
+        self.assertEqual(len(rules), 1, "settings 应有且仅有一条 patch 规则")
+        self.assertIn("getattr(sys, \"frozen\"", rules[0])
+        self.assertIn("sys.executable", rules[0])
+
     def test_T6_伪装的静态化链(self):
         """在临时目录构造最小 repo，跑 sync+patch，验证 runpy 清零与入口生成。"""
         tmp = tempfile.mkdtemp(prefix="share_build_probe_")
@@ -142,6 +170,15 @@ class TestShareBuild(unittest.TestCase):
                            "log_store.py", "credential_store.py"):
                 self.assertTrue(os.path.isfile(os.path.join(self.b.WORK, newmod)),
                                 "v5 新增模块应落盘：" + newmod)
+            # 自启动命令静态化后不含 onefile 非法基准，verify 护栏全绿
+            with open(os.path.join(self.b.WORK, "gui", "settings.py"),
+                      "r", encoding="utf-8") as f:
+                settings_text = f.read()
+            self.assertEqual(self.b._scan_runtime_base(settings_text), [],
+                             "patch 后 settings.py 仍含裸用运行时基准")
+            self.assertIn("os.path.abspath(sys.argv[0])", settings_text,
+                          "自启动命令未改为以原 exe 为准")
+            self.assertTrue(self.b.stage_verify(), "护栏 verify 应 PASS")
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 

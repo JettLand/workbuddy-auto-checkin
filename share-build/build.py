@@ -259,6 +259,20 @@ PATCH_RULES = (
      '    return (os.environ.get("WB_SECURE_BASE")\n'
      '            or os.path.dirname(os.path.abspath(sys.argv[0])))',
      1),
+    # 路径基准⑥：gui/settings.py 的 _autostart_cmd()（开机自启动命令）。
+    # 原逻辑靠 sys.frozen 判冻结态：Nuitka 不设该标志→误走源码态分支，把
+    # onefile 临时解释器 + 同目录 boot.py 写进注册表 Run 项（均不存在）。
+    # 统一以 sys.argv[0]（原 exe 本体，与 _base/secure_boot 同源）为准，
+    # 保留 --background 尾参语义；源码态主仓文件零改动。
+    ("gui/settings.py",
+     '    if getattr(sys, "frozen", False):\n'
+     '        return \'"%s"%s\' % (sys.executable, tail)\n'
+     '    return \'"%s" "%s"%s\' % (sys.executable,\n'
+     '                            os.path.join(_base(), "boot.py"), tail)',
+     '    # 静态化：Nuitka 不设 sys.frozen，sys.executable 指向 onefile 临时解释器，\n'
+     '    # 二者皆不可用于开机启动项；统一以 sys.argv[0]（原 exe 本体）为准。\n'
+     '    return \'"%s"%s\' % (os.path.abspath(sys.argv[0]), tail)',
+     1),
 )
 
 
@@ -268,6 +282,29 @@ def _sha256(path):
         for chunk in iter(lambda: f.read(65536), b""):
             h.update(chunk)
     return h.hexdigest()
+
+
+# onefile 运行时基准禁用符号：Nuitka 不设 sys.frozen、sys.executable 指向
+# 临时解压目录的 python.exe，凡依赖二者推导路径/命令的模块在分享版必失效。
+# 静态化必须统一收敛到 sys.argv[0]；以下符号只允许出现在注释中。
+_FORBIDDEN_RUNTIME_BASE = ("sys.executable", "sys.frozen", 'getattr(sys, "frozen"')
+
+
+def _scan_runtime_base(text):
+    """扫代码行（剔除 # 注释）里的 onefile 非法运行时基准，返回命中行列表。
+
+    patch 规则自身的说明注释允许提及这些符号（说明为何要替换），故只扫
+    去掉行尾注释后的代码部分；docstring 内若出现会被计入——当前参与编译
+    模块无此情况，新增模块若引入即被护栏拦下（fail-closed 优于静默失效）。
+    """
+    hits = []
+    for ln in text.splitlines():
+        code = ln.split("#", 1)[0].strip()
+        if not code:
+            continue
+        if any(tok in code for tok in _FORBIDDEN_RUNTIME_BASE):
+            hits.append(ln.strip())
+    return hits
 
 
 def stage_sync():
@@ -395,6 +432,11 @@ def stage_nuitka():
            # wbcredential 顶层 from cryptography...import AESGCM；cryptography 含
            # 动态加载的 Rust 扩展，Nuitka 静态分析漏采，缺此旗标则运行时 import 失败。
            "--include-package=cryptography"]
+    # 逃生口：部分安全软件（实测火绒）拦截 ccache 子进程写临时 .txt，
+    # 令 C 编译阶段 Permission denied。设 WB_NUITKA_NO_CCACHE=1 关闭 ccache
+    # 改用普通编译（慢但可过）；默认不设，保持常规加速行为。
+    if os.environ.get("WB_NUITKA_NO_CCACHE") == "1":
+        cmd.append("--disable-cache=ccache")
     if os.path.isdir(BUILD):
         for f in sorted(os.listdir(BUILD)):
             if f.endswith((".pyd", ".so")):
@@ -430,6 +472,15 @@ def stage_verify():
                     if ln.strip().startswith("runpy.run_path")]
         if live:
             print("[verify][FAIL] .work 残留 runpy.run_path 调用：" + name)
+            ok = False
+        # onefile 运行时基准护栏：静态化后参与编译模块不得裸用 sys.executable /
+        # sys.frozen（Nuitka 下分别指临时解释器、恒为 False，路径与命令必错）。
+        # 治本点：防未来新增/回归模块再用这两个符号而漏 patch——fail-closed。
+        with open(path, "r", encoding="utf-8") as f:
+            bad = _scan_runtime_base(f.read())
+        if bad:
+            print("[verify][FAIL] %s 含 onefile 非法运行时基准：%s"
+                  % (name, " | ".join(bad[:3])))
             ok = False
     if not os.path.isfile(os.path.join(WORK, SECURE_ENTRY)):
         print("[verify][FAIL] 缺静态入口 " + SECURE_ENTRY)
