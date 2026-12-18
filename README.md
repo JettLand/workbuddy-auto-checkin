@@ -9,7 +9,7 @@
 
 ## 它做什么
 
-到点与每次启动各跑一轮同一流程：状态预检（已签则幂等短路）→ 签到 → 令牌续期守卫 → 拟真对话激活 → 补登↔兑换收敛循环。覆盖签到积分、连登奖励、活跃度三套体系；令牌到期预警、设备令牌直发、缺卡复核告警、网络失败当日重试均内建。三套体系的字段名近、语义远（`streak_days` ≠ `streak.days`、连登可领档位只看 `tier_*_status` 不看天数字段等），一律以字段速查表为准。
+到点与每次启动各跑一轮同一流程：状态预检（已签则幂等短路）→ 签到 → 令牌续期守卫 → 拟真对话激活 → 补登↔兑换收敛循环 → 能量攒满自动开盲盒（buddy/quota 的 affordable>0 才 POST buddy/open，count 受 max_open_count 约束、失败不重试）。覆盖签到积分、连登奖励、活跃度三套体系；令牌到期预警、设备令牌直发、缺卡复核告警、网络失败当日重试均内建。
 
 ## 快速开始
 
@@ -28,13 +28,13 @@ python host/payload.py        # 源码运行，需 cryptography；boot.py 亦可
 python host/doctor.py         # 离线自检：查版本/配置/凭据/令牌/插件/env，不解密不联网
 ```
 
-doctor 的 6 项检测内联于 `host/doctor.py`（`CHECKS` 列表），串行只读执行；改/加一项直接编辑该文件，无插件发现与调度层。
+doctor 的检测项内联于 `host/doctor.py`（`CHECKS` 列表），串行只读执行；改/加一项直接编辑该文件，无插件发现与调度层。
 
 `host/build.py` 从入口脚本内嵌图标解码生成临时 ico → PyInstaller 打包（固化 hidden-import/图标/collect-all）→ 清理中间产物；目标 exe 运行时 fail-closed 提示先退出。exe 已被 `.gitignore` 排除。
 
 ## 配置
 
-配置两层：`host/defaults.py` 的 `DEFAULT_CONFIG`（唯一静态种子，入库，不可派生）→ `host/state/runtime.json`（运行时覆盖层，不入库，存图灵盾发现缓存与设置页写回）。读时种子起步、runtime 同名键覆盖；runtime 损坏/缺失自动跳过。所有写回一律进 runtime，绝不改静态种子。三个运行时派生键（`turing_addon_dir` / `turing_product_version` / `autostart_background`）不入种子。
+配置两层：`host/defaults.py` 的 `DEFAULT_CONFIG`（唯一静态种子，入库，不可派生）→ `host/state/runtime.json`（运行时覆盖层，不入库，存图灵盾发现缓存与设置页写回）。读时种子起步、runtime 同名键覆盖；runtime 损坏/缺失自动跳过。所有写回一律进 runtime，绝不改静态种子。运行时派生键（`turing_addon_dir` / `turing_product_version` / `autostart_background`）不入种子。
 
 覆盖层路径可用 `WB_CHECKIN_RUNTIME` 覆盖（默认 `host/state/runtime.json`）；图灵扩展目录 `WB_CHECKIN_TURING_ADDON`、图灵 node 路径 `WB_CHECKIN_NODE`、密钥缓存 `WB_CHECKIN_KEYCACHE`、凭据主目录 `WB_CHECKIN_LOCALAPPDATA`（派生旧版凭据路径，优先于系统 `LOCALAPPDATA`）亦可覆盖。登录态文件默认按客户端双路径仲裁：新路径 `<WORKBUDDY_CONFIG_DIR 或 ~/.workbuddy>/auth/workbuddy-desktop.info`（有文件态或 `.migrated`/`.logged-out` 标记则优先），否则回退旧版 `LOCALAPPDATA` 路径；可用 `WB_CHECKIN_AUTH_FILE` 直接指定完整路径（最高优先），`WORKBUDDY_CONFIG_DIR` 强制新路径基准。令牌不落盘，落盘仅经 DPAPI 加密的 32 字节派生密钥。全部覆盖项可用 `python host/doctor.py` 的 `env` 项查看。
 
@@ -63,7 +63,7 @@ host/
 ├─ gui/                  GUI 层（单向无环：state/win32 → settings/log_view/search/tray → layout → bootstrap）
 ├─ plugins/              业务插件（各模块 SPEC 自声明 + depends_on 偏序 + 能力校验；底座能力由 make_ctx 注入）
 │   └─ renewal(续期) / field_probe(字段采样·probe) / checkin(签到) / growth(激活+补登兑换) / buddy_box(开盲盒)
-├─ tests/                机检：test_modularity.py(25) + test_share_build.py(7) + test_behavior.py(33)
+├─ tests/                机检：test_modularity.py + test_share_build.py + test_behavior.py
 ├─ state/runtime.json    运行时覆盖层（不入库）
 └─ logs/                 daemon.log（业务）/ host.log（GUI），不入库
 share-build/             分享版构筑器（build.py + BUILD.md）
@@ -73,26 +73,26 @@ share-build/             分享版构筑器（build.py + BUILD.md）
 
 ## 日志与排障
 
-- `host/logs/daemon.log`：业务/接口层（签到结果与原文、令牌、下次运行、激活/补登/兑换决策），GUI「当前信息／历史信息」页实时展示，标签 `[checkin]/[redeem]/[makeup]/[activation]/[settle]/[renew]/[cred]/[sched]/[probe]` 区分来源。
+- `host/logs/daemon.log`：业务/接口层（签到结果与原文、令牌、下次运行、激活/补登/兑换决策、盲盒开启），GUI「当前信息／历史信息」页实时展示，标签 `[checkin]/[redeem]/[makeup]/[activation]/[settle]/[renew]/[cred]/[sched]/[probe]/[buddy]` 区分来源。
 - `host/logs/host.log`：GUI/托盘层，默认不记流水；「设置」页勾选流水开关并保存才输出（无需重启）。
 - 两份日志每天首次 daemon 写入时裁剪至最近 30 自然日。
 
-| 现象 | 处置 |
-| --- | --- |
-| 启动/签到异常，先定位哪一环 | 跑 `python host/doctor.py`：逐项输出版本/配置真源/凭据/令牌到期/插件清单/env 覆盖状态（拒绝解密与联网） |
-| exe 秒退、退出码 1、日志无新增 | PyInstaller 只分析 boot.py，外置模块缺 hidden-import（典型 `ctypes.wintypes`）；跑 `host/build.py` 重打包，改 `.py` 无效 |
-| 搬迁后弹「启动失败」 | exe 与 5 份外置 `.py`、`plugins/` 须同目录；诊断窗按清单列缺失文件与当前目录 |
-| 到点未签到 / 时点不符 | 签到取 `config.checkin_time`，`next_run_at(cfg)` 返回绝对时刻 |
-| `auth_failed` / `token_invalid` | 令牌 401 或预检全 401 判失效：登录客户端刷新登录态，重启本程序 |
-| 取登录态失败 | 确认客户端曾登录、`keyId` 匹配、状态文件未过期 |
-| 气泡「今日签到可能未生效」 | 服务端「当场受理、事后判定」，200 不代表入日历；确认客户端或用补签卡，日志查 `verify -> MISSING` |
-| `device token unavailable` | 确认 `node` 在 PATH、`WB_CHECKIN_TURING_ADDON` 指向图灵扩展目录；退化无令牌直发 |
+| 现象                              | 处置                                                                                                 |
+| ------------------------------- | -------------------------------------------------------------------------------------------------- |
+| 启动/签到异常，先定位哪一环                  | 跑 `python host/doctor.py`：逐项输出版本/配置真源/凭据/令牌到期/插件清单/env 覆盖状态（拒绝解密与联网）                               |
+| exe 秒退、退出码 1、日志无新增              | PyInstaller 只分析 boot.py，外置模块缺 hidden-import（典型 `ctypes.wintypes`）；跑 `host/build.py` 重打包，改 `.py` 无效 |
+| 搬迁后弹「启动失败」                      | exe 与 5 份外置 `.py`、`plugins/` 须同目录；诊断窗按清单列缺失文件与当前目录                                                 |
+| 到点未签到 / 时点不符                    | 签到取 `config.checkin_time`，`next_run_at(cfg)` 返回绝对时刻                                                |
+| `auth_failed` / `token_invalid` | 令牌 401 或预检全 401 判失效：登录客户端刷新登录态，重启本程序                                                               |
+| 取登录态失败                          | 确认客户端曾登录、`keyId` 匹配、状态文件未过期                                                                        |
+| 气泡「今日签到可能未生效」                   | 服务端「当场受理、事后判定」，200 不代表入日历；确认客户端或用补签卡，日志查 `verify -> MISSING`                                       |
+| `device token unavailable`      | 确认 `node` 在 PATH、`WB_CHECKIN_TURING_ADDON` 指向图灵扩展目录；退化无令牌直发                                        |
 
 更细的字段判据（幂等预检、缺卡复核、连登可领档位推算等）见字段速查表第三节。
 
 ## 分享版构筑（share-build）
 
-对外分享用加密版 exe 的构筑器入库于 `share-build/`（`build.py` + `BUILD.md`），产物落平级 `checkin-secure-build/`（**不入源码库**）。构筑器直取源码真源：`sync` 按白名单（顶层 5 + `core/` 12 + `gui/` 9 + `credential/` 5 + `plugins/` 动态发现，排除 `tests/`、`*_field_probe.py`、`build.py`、`boot.py`、`doctor.py`）从 `host/` 拉到产物目录 `.work/` 中间态（每次清空），`patch` 静态化（runpy→静态 import、路径基准改 exe 目录、零 config.json），`nuitka` 编译后 `verify`。主仓源码零改动；改到 patch 锚点行时 fail-closed 报停并提示更新 `PATCH_RULES`。详见 `share-build/BUILD.md`。
+对外分享用加密版 exe 的构筑器入库于 `share-build/`（`build.py` + `BUILD.md`），产物落平级 `checkin-secure-build/`（**不入源码库**）。构筑器直取源码真源：`sync` 按白名单（顶层 + `core/` + `gui/` + `credential/` + `plugins/` 动态发现，排除 `tests/`、`*_field_probe.py`、`build.py`、`boot.py`、`doctor.py`）从 `host/` 拉到产物目录 `.work/` 中间态（每次清空），`patch` 静态化（runpy→静态 import、路径基准改 exe 目录、零 config.json），`nuitka` 编译后 `verify`。主仓源码零改动；改到 patch 锚点行时 fail-closed 报停并提示更新 `PATCH_RULES`。详见 `share-build/BUILD.md`。
 
 ## agent 操作契约（红线）
 
