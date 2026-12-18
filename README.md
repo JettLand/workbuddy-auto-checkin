@@ -63,7 +63,7 @@ host/
 ├─ gui/                  GUI 层（单向无环：state/win32 → settings/log_view/search/tray → layout → bootstrap）
 ├─ plugins/              业务插件（各模块 SPEC 自声明 + depends_on 偏序 + 能力校验；底座能力由 make_ctx 注入）
 │   └─ renewal(续期) / field_probe(字段采样·probe) / checkin(签到) / growth(激活+补登兑换) / buddy_box(开盲盒)
-├─ tests/                机检：test_modularity.py + test_share_build.py + test_behavior.py
+├─ tests/                机检套件（unittest，随版本增补）
 ├─ state/runtime.json    运行时覆盖层（不入库）
 └─ logs/                 daemon.log（业务）/ host.log（GUI），不入库
 share-build/             分享版构筑器（build.py + BUILD.md）
