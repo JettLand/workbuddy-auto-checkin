@@ -7,7 +7,8 @@
 3. 运行期 normal tick 抛异常 → 无即时结果行、派工行 → trigger ERROR。
 
 全程 mock log / _alert，临时插件目录隔离，daemon.log 前后哈希一致。
-不固化 _PLUGIN_CONFIG_ALERTED 的 NameError 缺陷（另案，见计划书 §10）。
+4. 配置错误路径：_plugin_config_alert 未初始化标志（治本修复）→ 记日志 +
+   去重弹窗 + 降级空图；AST 护栏防同类 global 标志未初始化复发。
 """
 import hashlib
 import os
@@ -116,6 +117,78 @@ class RuntimeFailureTests(unittest.TestCase):
                              for m in msgs), "原即时结果行（带 trigger 前缀）已删除")
         self.assertTrue(any("trigger ERROR" in m and "normal-boom" in m
                             for m in msgs), "须记 trigger ERROR 诊断")
+
+
+class ConfigErrorTests(unittest.TestCase):
+    """配置错误降级路径：标志已初始化 → 记日志 + 去重弹窗 + 返回空图。"""
+
+    def test_config_error_degrades_to_empty_graph(self):
+        """真实路径复现：绝不为模块属性预设初值——那会掩盖未初始化缺陷。"""
+        import core.plugins as P
+        before = _log_hash()
+        with mock.patch.object(P, "_discover_plugins",
+                               side_effect=ValueError("plugin config: 自依赖 a -> a")), \
+                mock.patch.object(P, "log") as mlog, \
+                mock.patch.object(P, "_alert") as malert:
+            graph = P._load_plugins()
+        self.assertEqual(graph, [], "配置异常须降级为空图，不抛 NameError")
+        self.assertTrue(any("plugin config ERROR" in m for m in _messages(mlog)),
+                        "须记 plugin config ERROR")
+        self.assertEqual(malert.call_count, 1, "首次须弹窗")
+        self.assertEqual(_log_hash(), before, "daemon.log 零污染")
+
+    def test_config_error_alert_deduped(self):
+        """去重逻辑单测：mock 隔离告警态，初始化正确性由 AST 护栏守护。"""
+        import core.plugins as P
+        before = _log_hash()
+        with mock.patch.object(P, "_PLUGIN_CONFIG_ALERTED", False, create=True), \
+                mock.patch.object(P, "log"), \
+                mock.patch.object(P, "_alert") as malert:
+            P._plugin_config_alert("e1")
+            P._plugin_config_alert("e2")
+        self.assertEqual(malert.call_count, 1, "重复配置错误只弹一次")
+        self.assertEqual(_log_hash(), before, "daemon.log 零污染")
+
+
+class GlobalSentinelInitTests(unittest.TestCase):
+    """治本护栏：所有 global 声明的模块级标志须有初始化来源。
+
+    单文件 AST 判据：模块 body 直接赋值 OR 经 star-import 引入
+    （settings._HOST_VERBOSE 即由 win32.__all__ 导出，属合法跨模块初始化）。
+    """
+
+    def test_no_uninitialized_global_sentinels(self):
+        import ast
+        host = HOST
+        bad = []
+        for dp, ds, fs in os.walk(host):
+            ds[:] = [d for d in ds if d not in ("tests", "__pycache__")]
+            for fn in sorted(fs):
+                if not fn.endswith(".py"):
+                    continue
+                p = os.path.join(dp, fn)
+                rel = os.path.relpath(p, host).replace(os.sep, "/")
+                tree = ast.parse(open(p, encoding="utf-8").read(), filename=p)
+                top = set()
+                star = False
+                for n in tree.body:
+                    if isinstance(n, ast.Assign):
+                        for t in n.targets:
+                            if isinstance(t, ast.Name):
+                                top.add(t.id)
+                    elif isinstance(n, ast.AnnAssign) and isinstance(n.target, ast.Name):
+                        top.add(n.target.id)
+                    elif isinstance(n, ast.ImportFrom) and any(
+                            a.name == "*" for a in n.names):
+                        star = True
+                declared = set()
+                for n in ast.walk(tree):
+                    if isinstance(n, ast.Global):
+                        declared.update(n.names)
+                for nm in declared:
+                    if nm not in top and not star:
+                        bad.append("%s:%s" % (rel, nm))
+        self.assertEqual(bad, [], "未初始化的 global 标志: %s" % sorted(bad))
 
 
 if __name__ == "__main__":

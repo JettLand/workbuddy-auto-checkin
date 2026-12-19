@@ -13,6 +13,7 @@ from .plugin_spec import PluginSpec, effective_phase, make_ctx
 
 _BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PLUGIN_GRAPH = []   # 有序执行图（node 含 spec/ticks/phase），状态机唯一消费源
+_PLUGIN_CONFIG_ALERTED = False   # 配置异常弹窗去重（模块级初始化，防 NameError）
 
 
 def _order_from_filename(fn):
