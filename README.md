@@ -25,10 +25,10 @@
 ```sh
 python host/payload.py        # 源码运行，需 cryptography；boot.py 亦可直跑
 <python-with-pyinstaller> host/build.py   # 仅改 boot.py/依赖集合/exe 图标时才需重打包
-python host/doctor.py         # 离线自检：查版本/配置/凭据/令牌/插件/env，不解密不联网
+python host/doctor.py         # 离线自检，不解密不联网
 ```
 
-doctor 的检测项内联于 `host/doctor.py`（`CHECKS` 列表），串行只读执行；改/加一项直接编辑该文件，无插件发现与调度层。
+doctor 是纯打印外壳：检测项真源在 `host/core/selftest.py`（`USER_CHECKS` 用户三项 + `DEV_CHECKS` 开发四项，`CHECKS` 为两者之和），doctor 复用后串行只读执行、输出每项并给退出码；改/加一项编辑 `selftest.py`，无插件发现与调度层。运行期首启自检只输出用户三项，开发项不进用户侧。
 
 `host/build.py` 从入口脚本内嵌图标解码生成临时 ico → PyInstaller 打包（固化 hidden-import/图标/collect-all）→ 清理中间产物；目标 exe 运行时 fail-closed 提示先退出。exe 已被 `.gitignore` 排除。
 
@@ -65,7 +65,7 @@ host/
 │   └─ renewal(续期) / field_probe(字段采样·probe) / checkin(签到) / growth(激活+补登兑换) / buddy_box(开盲盒)
 ├─ tests/                机检套件（unittest，随版本增补）
 ├─ state/runtime.json    运行时覆盖层（不入库）
-└─ logs/                 daemon.log（业务）/ host.log（GUI），不入库
+└─ logs/                 daemon.log（业务）/ host.log（GUI 诊断，不入库；分享版构筑期已剔除，仅 daemon.log）
 share-build/             分享版构筑器（build.py + BUILD.md）
 ```
 
@@ -74,12 +74,12 @@ share-build/             分享版构筑器（build.py + BUILD.md）
 ## 日志与排障
 
 - `host/logs/daemon.log`：业务/接口层（签到结果与原文、令牌、下次运行、激活/补登/兑换决策、盲盒开启），GUI「当前信息／历史信息」页实时展示，标签 `[checkin]/[redeem]/[makeup]/[activation]/[settle]/[renew]/[cred]/[sched]/[probe]/[buddy]/[alert]/[misc]` 区分来源；标签由各调用点显式声明。每轮以 `[sched] trigger -> startup`（或 `schedule`）派工开场，正常收尾记 `[sched] trigger -> <结果码>`；插件异常记 `trigger ERROR` 并中断本轮，三条早退出口各有 `trigger -> <码>` 留痕。
-- `host/logs/host.log`：GUI/托盘层，默认不记流水；「设置」页勾选流水开关并保存才输出（无需重启）。
+- `host/logs/host.log`：GUI/托盘层（纯诊断、无消费者），默认不记流水；「设置」页勾选流水开关并保存才输出（无需重启）。仅源码版产出；分享版构筑期已 patch 剔除，只有 daemon.log。
 - 两份日志每天首次 daemon 写入时裁剪至最近 30 自然日。
 
 | 现象                              | 处置                                                                                                 |
 | ------------------------------- | -------------------------------------------------------------------------------------------------- |
-| 启动/签到异常，先定位哪一环                  | 跑 `python host/doctor.py`：逐项输出版本/配置真源/凭据/令牌到期/插件清单/env 覆盖状态（拒绝解密与联网）                               |
+| 启动/签到异常，先定位哪一环                  | 跑 `python host/doctor.py`：复用 `core.selftest` 真源逐项输出自检结果（拒绝解密与联网）                               |
 | exe 秒退、退出码 1、日志无新增              | PyInstaller 只分析 boot.py，外置模块缺 hidden-import（典型 `ctypes.wintypes`）；跑 `host/build.py` 重打包，改 `.py` 无效 |
 | 搬迁后弹「启动失败」                      | exe 与 5 份外置 `.py`、`plugins/` 须同目录；诊断窗按清单列缺失文件与当前目录                                                 |
 | 到点未签到 / 时点不符                    | 签到取 `config.checkin_time`，`next_run_at(cfg)` 返回绝对时刻                                                |
