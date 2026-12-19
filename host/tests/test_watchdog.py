@@ -31,7 +31,8 @@ class WatchdogTests(unittest.TestCase):
         self.probe = mock.Mock(return_value=None)
         self.primary = mock.Mock(return_value=primary)
         self.verify = mock.Mock(return_value=verify)
-        self.retry = mock.Mock(return_value=retry if retry is not None else "ok")
+        self.retry = mock.Mock(return_value=(retry if retry is not None else "ok",
+                                             ("t", "u", "d")))
         self.normal = [mock.Mock(return_value=None) for _ in range(normal_ticks)]
 
         ticks = [("guard", self.guard), ("probe", self.probe)]

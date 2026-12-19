@@ -175,7 +175,9 @@ class RetryRouteTests(unittest.TestCase):
                      "already (server confirmed)": "verify_checkin"}
 
         self.verify = mock.Mock(return_value=verify_result)
-        self.retry = mock.Mock(return_value=retry_result)
+        # _retry_network 返回 (result, identity) 二元组；tuple 入参原样传，单值包装
+        self.retry = mock.Mock(return_value=retry_result if isinstance(retry_result, tuple)
+                               else (retry_result, ("t", "u", "d")))
         primary = mock.Mock(return_value="error")
         graph = [{
             "spec": Spec(),
