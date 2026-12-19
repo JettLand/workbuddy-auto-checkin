@@ -112,9 +112,9 @@ def _renewal_guard(cfg, force=False):
         remain = _expiry_days(cfg)
         if not force and (remain is None or remain >= 27):
             if remain is None:
-                log("renew 跳过：无令牌有效期")
+                log("renew 跳过：无令牌有效期", tag="renew")
             else:
-                log("renew 跳过：剩余 %.2f 天 ≥ 27 天阈值" % remain)
+                log("renew 跳过：剩余 %.2f 天 ≥ 27 天阈值" % remain, tag="renew")
             return "skipped"
 
         refresh_jwt, key_id = credential_store.read_refresh_token()
@@ -139,8 +139,8 @@ def _renewal_guard(cfg, force=False):
             new_access, new_refresh, expires_at, refresh_expires_at, key_id,
             session_state)
 
-        log("renew 令牌续期成功：写回新令牌对，expires +%ds" % exp_in)
+        log("renew 令牌续期成功：写回新令牌对，expires +%ds" % exp_in, tag="renew")
         return "success"
     except Exception as e:
-        log("renew 令牌续期失败：%s: %s" % (type(e).__name__, e))
+        log("renew 令牌续期失败：%s: %s" % (type(e).__name__, e), tag="renew")
         return "failed"

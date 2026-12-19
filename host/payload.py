@@ -11,7 +11,7 @@ from core import logging as _logging
 from core import notify as _notify
 from core import plugins as _plugins
 from core import daemon as _daemon
-from core.logging import (log, _infer_tag)
+from core.logging import log
 from core.notify import _alert
 from core.http import post, get, post_stream, _resp_data
 from core.config import (BASE, RUNTIME_FILE, SCHEDULE, _read_cfg,

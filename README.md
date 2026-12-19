@@ -2,7 +2,7 @@
 
 > Windows 下 WorkBuddy 每日积分签到的独立后台常驻程序，不依赖客户端运行、不内置签到、不用自动化任务。
 
-- 版本 **v5.4.0** · 许可 **MIT** · 平台 Windows 10 / 11
+- 版本 **v5.5.0** · 许可 **MIT** · 平台 Windows 10 / 11
 - 接口字段语义、判据与取值见同目录 [`WorkBuddy接口字段速查表.md`](WorkBuddy接口字段速查表.md)，本文不重复。
 
 ---
@@ -73,7 +73,7 @@ share-build/             分享版构筑器（build.py + BUILD.md）
 
 ## 日志与排障
 
-- `host/logs/daemon.log`：业务/接口层（签到结果与原文、令牌、下次运行、激活/补登/兑换决策、盲盒开启），GUI「当前信息／历史信息」页实时展示，标签 `[checkin]/[redeem]/[makeup]/[activation]/[settle]/[renew]/[cred]/[sched]/[probe]/[buddy]` 区分来源。
+- `host/logs/daemon.log`：业务/接口层（签到结果与原文、令牌、下次运行、激活/补登/兑换决策、盲盒开启），GUI「当前信息／历史信息」页实时展示，标签 `[checkin]/[redeem]/[makeup]/[activation]/[settle]/[renew]/[cred]/[sched]/[probe]/[buddy]/[alert]/[misc]` 区分来源；标签由各调用点显式声明。
 - `host/logs/host.log`：GUI/托盘层，默认不记流水；「设置」页勾选流水开关并保存才输出（无需重启）。
 - 两份日志每天首次 daemon 写入时裁剪至最近 30 自然日。
 

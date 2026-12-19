@@ -193,7 +193,7 @@ PATCH_RULES = (
      '        try:\n'
      '            ns = runpy.run_path(path, init_globals=dict(injected))\n'
      '        except Exception as e:\n'
-     '            log("plugin load ERROR %s: %s: %s" % (fn, type(e).__name__, e))\n'
+     '            log("plugin load ERROR %s: %s: %s" % (fn, type(e).__name__, e), tag="misc")\n'
      '            continue\n',
      '    # 静态化：遍历顶层已 import 的插件模块对象，属性注入等价 init_globals。\n'
      '    # 文件名前缀已从落盘剥离，这里按 import 顺序补虚拟前缀喂给 _order_from_filename。\n'
@@ -207,7 +207,7 @@ PATCH_RULES = (
     ("core/plugins.py",
      '    plugins_dir = os.path.join(_BASE, "plugins")\n'
      '    if not os.path.isdir(plugins_dir):\n'
-     '        log("plugins dir missing: %s" % plugins_dir)\n'
+     '        log("plugins dir missing: %s" % plugins_dir, tag="misc")\n'
      '        return []\n',
      '    plugins_dir = os.path.join(_BASE, "plugins")\n',
      1),

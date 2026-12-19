@@ -56,14 +56,14 @@ def _discover_plugins(plugins_dir, injected):
         try:
             ns = runpy.run_path(path, init_globals=dict(injected))
         except Exception as e:
-            log("plugin load ERROR %s: %s: %s" % (fn, type(e).__name__, e))
+            log("plugin load ERROR %s: %s: %s" % (fn, type(e).__name__, e), tag="misc")
             continue
         spec = ns.get("SPEC")
         if not isinstance(spec, PluginSpec):
-            log("plugin spec invalid: %s: 缺少 SPEC(PluginSpec)" % fn)
+            log("plugin spec invalid: %s: 缺少 SPEC(PluginSpec)" % fn, tag="misc")
             continue
         if any(not callable(ns.get(t)) for t in spec.ticks):
-            log("plugin spec invalid: %s: tick 不可调用" % fn)
+            log("plugin spec invalid: %s: tick 不可调用" % fn, tag="misc")
             continue
         if spec.name in seen:
             raise ValueError("plugin config: 节点重名 %s" % spec.name)
@@ -130,7 +130,7 @@ def _topo_order(nodes):
 def _plugin_config_alert(err):
     """插件配置异常一次性弹窗（独立于续签失败态）。"""
     global _PLUGIN_CONFIG_ALERTED
-    log("plugin config ERROR: %s" % err)
+    log("plugin config ERROR: %s" % err, tag="misc")
     if not _PLUGIN_CONFIG_ALERTED:
         _PLUGIN_CONFIG_ALERTED = True
         _alert(APP_NAME, "插件配置异常，需人工介入。", "plugin config")
@@ -143,7 +143,7 @@ def _load_plugins():
     """
     plugins_dir = os.path.join(_BASE, "plugins")
     if not os.path.isdir(plugins_dir):
-        log("plugins dir missing: %s" % plugins_dir)
+        log("plugins dir missing: %s" % plugins_dir, tag="misc")
         return []
     if plugins_dir not in sys.path:
         sys.path.insert(0, plugins_dir)

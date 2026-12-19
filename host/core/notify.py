@@ -18,9 +18,9 @@ def _alert(title, msg, tag):
         return
     try:
         notify(title, msg)
-        log("alert -> 托盘气泡已发（%s）" % tag)
+        log("alert -> 托盘气泡已发（%s）" % tag, tag="sched")
     except Exception as e:
-        log("alert ERROR %s: %s" % (type(e).__name__, e))
+        log("alert ERROR %s: %s" % (type(e).__name__, e), tag="sched")
 
 
 __all__ = ["_alert"]

@@ -62,6 +62,13 @@ def _renew_failed_alert():
            "WorkBuddy 客户端刷新登录态后重启本程序。", "renew failed")
 
 
+def _identity_failed_alert():
+    """登录令牌读取失败即弹窗：签到未发出，需人工刷新登录态。"""
+    _alert(APP_NAME,
+           "无法读取登录令牌，今日签到未发出。请启动并登录一次 "
+           "WorkBuddy 客户端刷新登录态后重启本程序。", "identity failed")
+
+
 _PHASE_ORDER = ("guard", "probe", "identity", "primary", "settle", "normal")
 
 
@@ -105,7 +112,7 @@ def _run(trigger):
             if not _switch_on(cfg, sw):
                 continue
             st = gfn(cfg)
-            log("%s trigger guard -> %s" % (trigger, st))
+            log("%s trigger guard -> %s" % (trigger, st), tag="sched")
             if st == "success":
                 guard_ok = True
             elif st == "failed":
@@ -118,14 +125,24 @@ def _run(trigger):
                 pfn(cfg)
 
         # phase=identity：编排层内置阶段（换发后重取即拿新 token）
-        identity = credential_store.get_identity()
+        # 令牌读取失败=今日签到无法发出：记日志并弹窗提醒人工介入，本轮终止。
+        # 独立弹窗（不走结果收敛）：此失败不产生 result 码，无法经 _note_outcome 门控。
+        try:
+            identity = credential_store.get_identity()
+        except Exception as e:
+            log("identity 读取失败：%s: %s" % (type(e).__name__, e), tag="cred")
+            _identity_failed_alert()
+            return
 
         # phase=primary：签到主节点，消费 result（函数体零改动，语义原样上抛）
         result = None
         pfn, psw = primary_tick if primary_tick else (None, None)
         if pfn and _switch_on(cfg, psw):
             result = pfn(cfg, identity)
-        log("%s trigger -> %s" % (trigger, result))
+        log("%s trigger -> %s" % (trigger, result), tag="sched")
+        # 已签到幂等跳过：补一条人读日志，解释 already 的实际含义。
+        if result in ("already", "already (server confirmed)"):
+            log("%s 已签到跳过：今日已签到，无需重复签到" % trigger, tag="sched")
 
         # 401 回跳：token_invalid 且前置未成功换发 → 内置动作 force 一次
         h401 = hooks.get("token_invalid")
@@ -136,16 +153,21 @@ def _run(trigger):
                 if not _switch_on(cfg, sw):
                     continue
                 st = gfn(cfg, force=True)
-                log("%s trigger guard(force) -> %s" % (trigger, st))
+                log("%s trigger guard(force) -> %s" % (trigger, st), tag="sched")
                 if st == "success":
                     forced = True
                 elif st == "failed":
                     _renew_failed_alert()
             if forced:
-                identity = credential_store.get_identity()  # 重取新 token
+                try:
+                    identity = credential_store.get_identity()  # 重取新 token
+                except Exception as e:
+                    log("identity 重取失败：%s: %s" % (type(e).__name__, e), tag="cred")
+                    _identity_failed_alert()
+                    return
                 if pfn and _switch_on(cfg, psw):
                     result = pfn(cfg, identity)  # 重跑签到一次
-                    log("%s trigger rerun -> %s" % (trigger, result))
+                    log("%s trigger rerun -> %s" % (trigger, result), tag="sched")
 
         # 结果分派：hook 表驱动（替代原魔数 if 分支）
         if result == "token_invalid":
@@ -166,9 +188,9 @@ def _run(trigger):
             elif target == "verify_checkin":
                 # ok / already：活动日历复核（文案逐字保留）
                 if fn and fn(cfg, identity):
-                    log("verify -> ok (in activity calendar)")
+                    log("verify -> ok (in activity calendar)", tag="checkin")
                 else:
-                    log("verify -> MISSING from activity calendar")
+                    log("verify -> MISSING from activity calendar", tag="checkin")
                     # result 仍为 ok，须显式登记缺卡，避免末尾按成功清零（v1.1 订正）
                     verified_missing = True
                     _note_outcome("verify_missing",
@@ -185,7 +207,7 @@ def _run(trigger):
                 if _switch_on(cfg, sw):
                     fn(cfg)
     except Exception as e:
-        log("%s trigger ERROR %s: %s" % (trigger, type(e).__name__, e))
+        log("%s trigger ERROR %s: %s" % (trigger, type(e).__name__, e), tag="sched")
 
 
 __all__ = ["_run"]

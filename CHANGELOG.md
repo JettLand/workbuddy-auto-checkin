@@ -4,6 +4,14 @@
 
 ---
 
+## v5.5.0（2026-12-19）
+
+**日志标签治本重构 + 令牌读取失败弹窗 + 已签到跳过日志（行为变更）**
+
+- **缘起**：阁主质疑通用日志模块 `core/logging.py` 用业务词表（checkin/redeem/activation/turing/identity/renew…）猜标签属架构耦合，裁定治本重构；并补两条诉求：登录令牌读取失败只发日志无弹窗、`startup trigger -> already` 后无人读说明。
+- **修法**：删除 `_TAG_RULES` / `_TAG_CONTAINS` / `_infer_tag` 词表与推断回退，`log(msg, tag)` 改为 tag 必填、84 处存量调用逐处显式声明（归类逐条零漂移，9 处 misc 保持 misc）；`payload.py` 同步移除死 re-export。令牌读取失败（`get_identity()` 主路径与 force 重取两处）改为记 `tag="cred"` 日志 + 即时弹窗，独立于连续失败收敛、不产生 result 码；`already` / `already (server confirmed)` 出口补一条 `tag="sched"` 人读 skipped 日志。README 标签枚举补全 `alert`/`misc` 两项（以代码为唯一真源）。
+- **验证**：AST 归类探针对 84 存量逐条零漂移、MISC=9、全部显式 tag、退役符号归零；常驻 `test_log_tag` 只守结构（全显式 tag + 符号归零 + `__all__` 非空，不绑具体 tag 值）；模块化机检 `test_modularity` 全绿（M1–M8 / R1–R17 / V5）；全套回归绿、daemon.log 测试前后哈希一致。
+
 ## v5.4.0（2026-12-19）
 
 **告警连续失败收敛：连续 3 次才弹、成功即清零（行为变更，非破坏性）**

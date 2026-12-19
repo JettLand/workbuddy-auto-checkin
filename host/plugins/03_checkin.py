@@ -155,9 +155,9 @@ def _turing_params(cfg):
                   "turing_product_version": ver}
         # 不传 cfg：从磁盘重读再合并，避免覆盖 GUI「确认保存」并发写入的时点键
         if _save_config(params):
-            log("turing 参数发现于 %s -> runtime 已更新" % root)
+            log("turing 参数发现于 %s -> runtime 已更新" % root, tag="cred")
         else:
-            log("turing 配置写入失败（发现于 %s）" % root)
+            log("turing 配置写入失败（发现于 %s）" % root, tag="cred")
         cfg.update(params)
         return (new_addon, cid, name, ver)
     if addon and os.path.isdir(addon):
@@ -165,7 +165,7 @@ def _turing_params(cfg):
         return (addon, int(cfg["turing_channel_id"]),
                 str(cfg["turing_product_name"]),
                 str(cfg.get("turing_product_version") or "5.12.3"))
-    log("turing 发现完全失败")
+    log("turing 发现完全失败", tag="cred")
     _alert(APP_NAME,
            "图灵盾参数自动发现失败，今日签到可能不计入活动日历，"
            "请检查 WorkBuddy 客户端是否已安装。", "turing")
@@ -272,11 +272,11 @@ def device_token(cfg):
     """
     p = _turing_params(cfg)
     if p is None:
-        log("device token unavailable: 图灵盾参数发现失败")
+        log("device token unavailable: 图灵盾参数发现失败", tag="cred")
         return None
     runtimes = _node_runtimes(cfg)
     if not runtimes:
-        log("device token unavailable: 无可用 node 运行时（PATH 无 node，客户端内核未找到）")
+        log("device token unavailable: 无可用 node 运行时（PATH 无 node，客户端内核未找到）", tag="cred")
         return None
     addon, cid, name, ver = p
     script = (
@@ -302,7 +302,7 @@ def device_token(cfg):
             last_err = "rc=%s err=%s" % (r.returncode, (r.stderr or "").strip()[:100])
         except Exception as exc:
             last_err = "%s: %s" % (type(exc).__name__, str(exc)[:80])
-    log("device token unavailable: 产令牌失败（%s）" % last_err)
+    log("device token unavailable: 产令牌失败（%s）" % last_err, tag="cred")
     return None
 
 
@@ -336,7 +336,7 @@ def _announce_success(text):
         try:
             balloon("签到成功", "今日积分 +%s，连续签到 %s 天" % (credit, streak))
         except Exception as e:
-            log("success balloon ERROR %s: %s" % (type(e).__name__, e))
+            log("success balloon ERROR %s: %s" % (type(e).__name__, e), tag="misc")
 
 
 
@@ -346,16 +346,16 @@ def run_once(cfg, identity):
     deadline, remain = _token_expiry_info(cfg)
     if deadline:
         log("login token expiry: %s（剩余 %.2f 天）"
-            % (deadline, remain))
+            % (deadline, remain), tag="cred")
     else:
-        log("login token expiry: unavailable")
-    log("identity 来源：%s" % credential_store._LAST_IDENTITY_SOURCE)
+        log("login token expiry: unavailable", tag="cred")
+    log("identity 来源：%s" % credential_store._LAST_IDENTITY_SOURCE, tag="cred")
     base = cfg["api_base"].rstrip("/")
     headers = checkin_headers(cfg, device_token(cfg))
     if headers.get("X-Device-Token"):
-        log("device token ready len=%d" % len(headers["X-Device-Token"]))
+        log("device token ready len=%d" % len(headers["X-Device-Token"]), tag="cred")
     else:
-        log("device token unavailable；不携带令牌发送")
+        log("device token unavailable；不携带令牌发送", tag="cred")
     # 服务端有效期检测：状态端点（复用同一 Bearer）若齐全地以 401/403
     # 拒绝、且无任何 200，判登录令牌在服务端已失效——提前短路，不发无效
     # 签到 POST。网络错误 code=0 不参与判定；任一 200 即视为令牌有效。
@@ -376,11 +376,11 @@ def run_once(cfg, identity):
             return "already"
         break
     if auth_rejected and not auth_accepted:
-        log("token validity -> invalid（服务端状态端点 401/403）")
+        log("token validity -> invalid（服务端状态端点 401/403）", tag="cred")
         return "token_invalid"
     for path in cfg["checkin_paths"]:
         code, text = post(base + path, token, uid, domain, headers)
-        log("checkin %s -> %s %s" % (path, code, text))
+        log("checkin %s -> %s %s" % (path, code, text), tag="checkin")
         if code == 200:
             _announce_success(text)
             return "ok"
@@ -445,16 +445,16 @@ def _retry_network(cfg):
         if (datetime.datetime.now()
                 + datetime.timedelta(seconds=wait)) >= nxt:
             log("retry aborted: next schedule %s 落在等待窗口内"
-                % nxt.strftime("%Y-%m-%d %H:%M:%S"))
+                % nxt.strftime("%Y-%m-%d %H:%M:%S"), tag="sched")
             return None
         time.sleep(wait)
         try:
             identity = credential_store.get_identity()
             result = run_once(cfg, identity)
         except Exception as e:
-            log("retry %d ERROR %s: %s" % (attempt, type(e).__name__, e))
+            log("retry %d ERROR %s: %s" % (attempt, type(e).__name__, e), tag="sched")
             continue
-        log("retry %d -> %s" % (attempt, result))
+        log("retry %d -> %s" % (attempt, result), tag="sched")
         if result != "error":
             return result
     _alert(APP_NAME,

@@ -32,7 +32,7 @@ def _read_cfg():
     if api_base:
         merged["api_base"] = api_base
         from urllib.parse import urlparse
-        log("api base -> " + (urlparse(api_base).netloc or api_base))
+        log("api base -> " + (urlparse(api_base).netloc or api_base), tag="misc")
     return merged
 
 def _save_config(updates, cfg=None):
@@ -58,7 +58,7 @@ def _save_config(updates, cfg=None):
         os.replace(tmp, RUNTIME_FILE)
         return True
     except (OSError, ValueError) as e:
-        log("runtime 写入失败：%s" % e)
+        log("runtime 写入失败：%s" % e, tag="misc")
         return False
 
 def _switch_on(cfg, switch):

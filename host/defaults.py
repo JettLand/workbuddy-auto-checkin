@@ -15,7 +15,7 @@ APP_NAME / APP_VERSION / APP_TITLE 是产品标识的唯一真源（模块级常
 
 # 产品标识唯一真源：改版本号只改 APP_VERSION 一处。
 APP_NAME = "WorkBuddy 自动签到"
-APP_VERSION = "v5.4.0"
+APP_VERSION = "v5.5.0"
 APP_TITLE = APP_NAME + " " + APP_VERSION
 
 DEFAULT_CONFIG = {

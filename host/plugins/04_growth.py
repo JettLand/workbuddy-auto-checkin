@@ -117,7 +117,7 @@ def _pick_activation_model(cfg, token, uid, domain, headers):
             candidates = _model_pool(data.get("models"),
                                      set(cli.get("models") or []))
         except Exception as e:
-            log("activation models fetch ERROR %s: %s" % (type(e).__name__, e))
+            log("activation models fetch ERROR %s: %s" % (type(e).__name__, e), tag="activation")
             candidates = []
         if candidates:
             break
@@ -131,7 +131,7 @@ def _pick_activation_model(cfg, token, uid, domain, headers):
     cached_models = cached.get("models") if isinstance(cached, dict) else None
     chosen = _choose_lowest_model(cached_models)
     if chosen:
-        log("activation 用缓存模型兜底: %s" % chosen[0])
+        log("activation 用缓存模型兜底: %s" % chosen[0], tag="activation")
         return chosen[0], chosen[1], True
     return None, None, False
 
@@ -231,16 +231,16 @@ def _redeem_attempt(identity, cfg):
         if (not isinstance(tiers, list) or not tiers
                 or not any(v in ("available", "claimed", "locked")
                            for v in statuses.values())):
-            log("redeem status unavailable（字段缺失）")
+            log("redeem status unavailable（字段缺失）", tag="redeem")
             return "error", _granted
         log("redeem status: 7d=%s 14d=%s 28d=%s" % (
             statuses["tier_7d_status"], statuses["tier_14d_status"],
-            statuses["tier_28d_status"]))
+            statuses["tier_28d_status"]), tag="redeem")
     elif code in (401, 403) or code == 0:
-        log("redeem status skipped（令牌/网络，code=%s）" % code)
+        log("redeem status skipped（令牌/网络，code=%s）" % code, tag="redeem")
         return "error", _granted
     else:
-        log("redeem status unavailable (HTTP %s)" % code)
+        log("redeem status unavailable (HTTP %s)" % code, tag="redeem")
         return "error", _granted
 
     any_success = False
@@ -269,20 +269,20 @@ def _redeem_attempt(identity, cfg):
                                data.get("energy_granted"),
                                data.get("cards_granted"),
                                data.get("chances_granted")), tag="redeem")
-                        log("redeem %s RAW: %s" % (tier, rtext))
+                        log("redeem %s RAW: %s" % (tier, rtext), tag="redeem")
                         any_success = True
                         _granted += 1
                         continue
                 except Exception:
                     pass
-                log("redeem %s POST 200 但 code!=0" % tier)
+                log("redeem %s POST 200 但 code!=0" % tier, tag="redeem")
                 return "error", _granted
             if rcode == 403:
                 any_pending = True  # 天数不足＝等待点亮，与 locked 同类
                 continue
             if rcode == 409:
                 continue  # 已兑换，业务常态
-            log("redeem %s POST 失败（code=%s）" % (tier, rcode))
+            log("redeem %s POST 失败（code=%s）" % (tier, rcode), tag="redeem")
             return "error", _granted
         if status == "locked":
             any_pending = True
@@ -292,9 +292,9 @@ def _redeem_attempt(identity, cfg):
         # 距下一档天数直读服务端已核实的 next_tier_remaining；取不到降级原文案。
         rem = _next_tier_remaining_days(sdata)
         if rem is not None:
-            log("redeem pending（连登天数不足，距下一档还差 %s 天）" % rem)
+            log("redeem pending（连登天数不足，距下一档还差 %s 天）" % rem, tag="redeem")
         else:
-            log("redeem pending（连登天数不足）")
+            log("redeem pending（连登天数不足）", tag="redeem")
         return "pending", _granted
     return "success", _granted  # 全部 claimed（历史已领）
 
@@ -407,7 +407,7 @@ def _makeup_tick(cfg):
     try:
         identity = credential_store.get_identity()
     except Exception as e:
-        log("makeup identity ERROR %s: %s" % (type(e).__name__, e))
+        log("makeup identity ERROR %s: %s" % (type(e).__name__, e), tag="makeup")
         return 0
     code, sdata = _streak_fetch(cfg, identity)
     if code in (401, 403) or code == 0:
@@ -425,7 +425,7 @@ def _makeup_tick(cfg):
     try:
         dates = _makeup_candidates(sdata, hdata)
     except ValueError as e:
-        log("makeup candidates ERROR %s" % e)
+        log("makeup candidates ERROR %s" % e, tag="makeup")
         return 0
     if not dates:
         note("makeup", "skipped", "无需补登", by_detail=True)
@@ -457,12 +457,12 @@ def _makeup_tick(cfg):
                     continue
             except Exception:
                 pass
-            log("makeup POST 200 但 code!=0 target=%s RAW: %s" % (d, rtext))
+            log("makeup POST 200 但 code!=0 target=%s RAW: %s" % (d, rtext), tag="makeup")
             break
         if rcode == 400 and "no makeup needed" in (rtext or ""):
             note("makeup", "skipped", "无需补登", by_detail=True)
             continue
-        log("makeup POST 失败 target=%s code=%s RAW: %s" % (d, rcode, rtext))
+        log("makeup POST 失败 target=%s code=%s RAW: %s" % (d, rcode, rtext), tag="makeup")
         break
     return made
 
@@ -495,7 +495,7 @@ def _activation_do(cfg, identity):
         score = today.get("score") or 0
         if active is True or (active is None and isinstance(score, (int, float))
                               and score > 0):
-            log("activation skipped（score=%s 当日已活跃）" % score)
+            log("activation skipped（score=%s 当日已活跃）" % score, tag="activation")
             return True  # 已激活，视为本机会点完成（不写、不重试）
     else:
         # 活跃度接口不可用：不盲目发对话，留待下个机会点（只记日志）
@@ -513,7 +513,7 @@ def _activation_do(cfg, identity):
         _tray_balloon("签到激活", msg)
         return False
     log("activation model picked: %s (%s) from_cache=%s" %
-        (model_id, model_name, from_cache))
+        (model_id, model_name, from_cache), tag="activation")
 
     # ① 建会话
     conv_name = "daily-activate-" + datetime.date.today().isoformat()
@@ -527,9 +527,9 @@ def _activation_do(cfg, identity):
                           .get("conversationId") or "")
         except Exception:
             pass
-    log("activation step1 create conv HTTP=%s id=%s RAW: %s" % (c1, conv_id, t1))
+    log("activation step1 create conv HTTP=%s id=%s RAW: %s" % (c1, conv_id, t1), tag="activation")
     if not conv_id:
-        log("activation ABORT（无会话 id）")
+        log("activation ABORT（无会话 id）", tag="activation")
         return False
 
     # ② chat/completions 流式读到 [DONE]（成败均不阻断 step3 上报）
@@ -568,10 +568,10 @@ def _activation_do(cfg, identity):
 
     c2 = _send_chat(model_id)
     log("activation step2 chat model=%s HTTP=%s done=%s mid=%s" %
-        (model_id, c2, state["done"], state["mid"]))
+        (model_id, c2, state["done"], state["mid"]), tag="activation")
     # 上报解耦：step2 成败均继续 step3（mid 空则合成）；限流/失败不影响计分，不换模型重试
     if not _chat_ok(c2):
-        log("activation step2 FAILED（限流/失败不加分也不减分），仍继续上报（解耦保计分）")
+        log("activation step2 FAILED（限流/失败不加分也不减分），仍继续上报（解耦保计分）", tag="activation")
 
     # ③ /v2/report 三类事件上报（活跃计分关键）；判据＝读回 score 增量 S1-S0>0
     common = {"userId": uid, "userNickname": "", "ideName": "web-Agents",
@@ -600,7 +600,7 @@ def _activation_do(cfg, identity):
         ]
         body = json.dumps(events).encode("utf-8")
         code, txt = post(base + "/v2/report", token, uid, domain, headers, body=body)
-        log("activation step3 report HTTP=%s RAW: %s" % (code, txt))
+        log("activation step3 report HTTP=%s RAW: %s" % (code, txt), tag="activation")
         return code
 
     def _score_after_report(delay=0.2):
@@ -623,7 +623,7 @@ def _activation_do(cfg, identity):
         ok = _score_gain_ok(s0, s1)
         # 校验日志只报诊断结论；分数明细由成功/失败日志各展示一次，避免相邻两行重复。
         result = "校验通过" if ok else "计分未增长"
-        log("activation %s %s（HTTP=%s）" % (tag, result, code))
+        log("activation %s %s（HTTP=%s）" % (tag, result, code), tag="activation")
         return ok, s1
 
     rid = "cmb-" + new_client_token()
@@ -644,7 +644,7 @@ def _activation_do(cfg, identity):
 
     # 两次上报后 score 均未增加 → 日志+弹窗提醒，不静默吞失败
     log("activation FAILED（两次上报后活跃分均未增长，%s）" %
-        _score_gain_text(s0, s1))
+        _score_gain_text(s0, s1), tag="activation")
     _alert("签到激活提醒", "活跃度激活失败：活跃分未增长，请稍后于下一机会点重试。",
            "activation")
     _tray_balloon("签到激活提醒", "活跃度激活失败，请稍后重试。")
@@ -672,14 +672,14 @@ def _activation_tick(cfg):
     try:
         identity = credential_store.get_identity()
     except Exception as e:
-        log("activation identity ERROR %s: %s" % (type(e).__name__, e))
+        log("activation identity ERROR %s: %s" % (type(e).__name__, e), tag="activation")
         return
     ok = _activation_do(cfg, identity)
     if ok:
         _ACTIVATION_DONE_DATE = today
-        log("activation done")
+        log("activation done", tag="activation")
     else:
-        log("activation FAILED（不重试）")
+        log("activation FAILED（不重试）", tag="activation")
 
 def _settle_tick(cfg):
     """补登↔兑换收敛循环：先补后兑跑到不动点（v3.19.0）。
@@ -692,7 +692,7 @@ def _settle_tick(cfg):
     try:
         identity = credential_store.get_identity()
     except Exception as e:
-        log("settle identity ERROR %s: %s" % (type(e).__name__, e))
+        log("settle identity ERROR %s: %s" % (type(e).__name__, e), tag="settle")
         return
     total_made = 0
     total_granted = 0
@@ -701,20 +701,20 @@ def _settle_tick(cfg):
         kind, granted = _redeem_attempt(identity, cfg)
         total_made += made
         total_granted += granted
-        log("settle round %d: made=%d granted=%d kind=%s" % (rnd, made, granted, kind))
+        log("settle round %d: made=%d granted=%d kind=%s" % (rnd, made, granted, kind), tag="settle")
         if made == 0 and granted == 0:
-            log("settle converged at round %d（无进展）" % rnd)
+            log("settle converged at round %d（无进展）" % rnd, tag="settle")
             break
         if kind == "error" and made == 0:
-            log("settle stopped at round %d（令牌/网络异常）" % rnd)
+            log("settle stopped at round %d（令牌/网络异常）" % rnd, tag="settle")
             break
     else:
-        log("settle reached max rounds %d" % SETTLE_MAX_ROUNDS)
+        log("settle reached max rounds %d" % SETTLE_MAX_ROUNDS, tag="settle")
     if total_granted > 0:
         balloon = globals().get("_tray_balloon")
         if balloon:
             try:
                 balloon("连登奖励已领取", "连续登录奖励已自动兑换到账")
             except Exception as e:
-                log("settle balloon ERROR %s: %s" % (type(e).__name__, e))
-    log("settle done: made=%d granted=%d" % (total_made, total_granted))
+                log("settle balloon ERROR %s: %s" % (type(e).__name__, e), tag="settle")
+    log("settle done: made=%d granted=%d" % (total_made, total_granted), tag="settle")

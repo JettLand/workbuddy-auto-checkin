@@ -177,5 +177,144 @@ class RenewAlertUnchangedTests(unittest.TestCase):
         self.assertEqual((self.O._CONSEC_FAILS, self.O._FAIL_ALERTED), before)
 
 
+class IdentityFailureAlertTests(unittest.TestCase):
+    """令牌读取失败：主路径/force 重取两处均弹窗、记日志、不碰结果收敛态。"""
+
+    def setUp(self):
+        from core import orchestrator as O
+        self.O = O
+        self._orig = (O._CONSEC_FAILS, O._FAIL_ALERTED)
+        O._CONSEC_FAILS = 0
+        O._FAIL_ALERTED = False
+        O._RENEW_FAILED_ALERTED = False
+
+        class Spec(object):
+            hooks = {}
+
+        self.spec = Spec
+        # 主路径 identity 失败：graph 简单，guard/probe 为空
+        self.graph_ok = []
+        self.patchers = [
+            mock.patch.object(O, "_read_cfg", return_value={}),
+            mock.patch.object(O, "_switch_on", return_value=True),
+            mock.patch.object(O, "log"),
+            mock.patch.object(O, "_alert"),
+            mock.patch.object(O, "_note_outcome"),
+        ]
+        self.mocks = [p.start() for p in self.patchers]
+        for p in self.patchers:
+            self.addCleanup(p.stop)
+        self.m_log, self.m_alert, self.m_note = self.mocks[2], self.mocks[3], self.mocks[4]
+
+        def restore():
+            O._CONSEC_FAILS, O._FAIL_ALERTED = self._orig
+        self.addCleanup(restore)
+
+    def _install_graph(self, graph, identity_side_effects):
+        """identity_side_effects: 依次抛出的异常列表（主路径失败则只一次）。"""
+        gm = mock.patch.object(self.O._plugins, "PLUGIN_GRAPH", graph, create=True)
+        gm.start()
+        self.addCleanup(gm.stop)
+        im = mock.patch.object(
+            self.O.credential_store, "get_identity", side_effect=identity_side_effects)
+        im.start()
+        self.addCleanup(im.stop)
+
+    def test_primary_identity_failure_alerts_and_returns(self):
+        self._install_graph([], [RuntimeError("取登录态失败")])
+        self.O._run("startup")
+        self.m_alert.assert_called_once()
+        self.assertEqual(self.m_alert.call_args[0][2], "identity failed")
+        self.m_note.assert_not_called()  # 不走结果收敛
+        self.assertEqual((self.O._CONSEC_FAILS, self.O._FAIL_ALERTED), (0, False))
+        self.assertTrue(any("identity 读取失败" in str(c)
+                            and c.kwargs.get("tag") == "cred"
+                            for c in self.m_log.call_args_list))
+
+    def test_identity_failure_does_not_touch_renew_flag(self):
+        self._install_graph([], [RuntimeError("取登录态失败")])
+        self.O._run("startup")
+        self.assertFalse(self.O._RENEW_FAILED_ALERTED)
+
+    def test_force_reread_failure_alerts_too(self):
+        """401 force 换发成功后重取令牌失败：同样弹窗并终止本轮。"""
+        guard = mock.Mock(side_effect=lambda cfg, force=False: "success" if force else "skipped")
+        pfn = mock.Mock(return_value="token_invalid")
+        spec401 = type("Spec", (), {"hooks": {"token_invalid": "__force_renew_and_rerun__"}})
+        graph = [
+            {"spec": spec401(), "phase": "guard",
+             "ticks": [(guard, "renewal_enabled")], "hook_fns": {}},
+            {"spec": type("Spec", (), {"hooks": {}})(), "phase": "primary",
+             "ticks": [(pfn, "checkin_enabled")], "hook_fns": {}},
+        ]
+        gm = mock.patch.object(self.O._plugins, "PLUGIN_GRAPH", graph, create=True)
+        gm.start()
+        self.addCleanup(gm.stop)
+        im = mock.patch.object(
+            self.O.credential_store, "get_identity",
+            side_effect=[("t", "u", "d"), RuntimeError("重取失败")])
+        im.start()
+        self.addCleanup(im.stop)
+
+        self.O._run("startup")
+        self.m_alert.assert_called_once()
+        self.assertEqual(self.m_alert.call_args[0][2], "identity failed")
+        self.assertTrue(any("identity 重取失败" in str(c)
+                            and c.kwargs.get("tag") == "cred"
+                            for c in self.m_log.call_args_list))
+        self.assertEqual((self.O._CONSEC_FAILS, self.O._FAIL_ALERTED), (0, False))
+
+
+class AlreadySkipLogTests(unittest.TestCase):
+    """已签到幂等跳过：already 两码追加 sched 人读日志，ok 不追加。"""
+
+    def setUp(self):
+        from core import orchestrator as O
+        self.O = O
+        self.pfn = mock.Mock()
+        self.spec = type("Spec", (), {"hooks": {}})
+        graph = [{
+            "spec": self.spec(),
+            "phase": "primary",
+            "ticks": [(self.pfn, "checkin_enabled")],
+            "hook_fns": {},
+        }]
+        self.patchers = [
+            mock.patch.object(O, "_read_cfg", return_value={}),
+            mock.patch.object(O.credential_store, "get_identity",
+                              return_value=("t", "u", "d")),
+            mock.patch.object(O, "_switch_on", return_value=True),
+            mock.patch.object(O._plugins, "PLUGIN_GRAPH", graph, create=True),
+            mock.patch.object(O, "log"),
+            mock.patch.object(O, "_alert"),
+            mock.patch.object(O, "_note_outcome"),
+        ]
+        self.mocks = [p.start() for p in self.patchers]
+        for p in self.patchers:
+            self.addCleanup(p.stop)
+        self.m_log = self.mocks[4]
+
+    def _skip_logged(self):
+        return [c for c in self.m_log.call_args_list
+                if c.args and "已签到跳过" in str(c.args[0])]
+
+    def test_already_appends_skip_log_with_sched_tag(self):
+        self.pfn.return_value = "already"
+        self.O._run("startup")
+        hits = self._skip_logged()
+        self.assertEqual(len(hits), 1)
+        self.assertEqual(hits[0].kwargs.get("tag"), "sched")
+
+    def test_already_server_confirmed_appends_skip_log(self):
+        self.pfn.return_value = "already (server confirmed)"
+        self.O._run("startup")
+        self.assertEqual(len(self._skip_logged()), 1)
+
+    def test_ok_does_not_append_skip_log(self):
+        self.pfn.return_value = "ok"
+        self.O._run("startup")
+        self.assertEqual(len(self._skip_logged()), 0)
+
+
 if __name__ == "__main__":
     unittest.main()
