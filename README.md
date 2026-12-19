@@ -9,7 +9,7 @@
 
 ## 它做什么
 
-到点与每次启动各跑一轮同一流程：令牌续期守卫 → 字段采样 → 身份读取 → 状态预检（已签则幂等短路）与签到 → 拟真对话激活 → 补登↔兑换收敛循环 → 能量攒满自动开盲盒（buddy/quota 的 affordable>0 才 POST buddy/open，count 受 max_open_count 约束、失败不重试）。覆盖签到积分、连登奖励、活跃度三套体系；令牌到期预警、设备令牌直发、缺卡复核告警、网络失败当日重试均内建；补跑带回的结果码与主链同等分派（令牌失效会换发重试），复核使用真正完成签到那次的凭证。
+到点与每次启动各跑一轮同一流程：令牌续期守卫 → 字段采样 → 身份读取 → 状态预检（已签则幂等短路）与签到 → 拟真对话激活 → 补登↔兑换收敛循环 → 能量攒满自动开盲盒（buddy/quota 的 affordable>0 才 POST buddy/open，count 受 max_open_count 约束、失败不重试）。覆盖签到积分、连登奖励、活跃度三套体系；令牌到期预警、设备令牌直发、缺卡复核告警、网络失败当日重试均内建。
 
 ## 快速开始
 
@@ -79,7 +79,7 @@ share-build/             分享版构筑器（build.py + BUILD.md）
 
 | 现象                              | 处置                                                                                                 |
 | ------------------------------- | -------------------------------------------------------------------------------------------------- |
-| 启动/签到异常，先定位哪一环                  | 跑 `python host/doctor.py`：复用 `core.selftest` 真源逐项输出自检结果（拒绝解密与联网）                               |
+| 启动/签到异常，先定位哪一环                  | 跑 `python host/doctor.py`：复用 `core.selftest` 真源逐项输出自检结果（拒绝解密与联网）                                   |
 | exe 秒退、退出码 1、日志无新增              | PyInstaller 只分析 boot.py，外置模块缺 hidden-import（典型 `ctypes.wintypes`）；跑 `host/build.py` 重打包，改 `.py` 无效 |
 | 搬迁后弹「启动失败」                      | exe 与 5 份外置 `.py`、`plugins/` 须同目录；诊断窗按清单列缺失文件与当前目录                                                 |
 | 到点未签到 / 时点不符                    | 签到取 `config.checkin_time`，`next_run_at(cfg)` 返回绝对时刻                                                |
@@ -95,14 +95,6 @@ share-build/             分享版构筑器（build.py + BUILD.md）
 ## 分享版构筑（share-build）
 
 对外分享用加密版 exe 的构筑器入库于 `share-build/`（`build.py` + `BUILD.md`），产物落平级 `checkin-secure-build/`（**不入源码库**）。构筑器直取源码真源：`sync` 按白名单（顶层 + `core/` + `gui/` + `credential/` + `plugins/` 动态发现，排除 `tests/`、`*_field_probe.py`、`build.py`、`boot.py`、`doctor.py`）从 `host/` 拉到产物目录 `.work/` 中间态（每次清空），`patch` 静态化（runpy→静态 import、路径基准改 exe 目录、零 config.json），`nuitka` 编译后 `verify`。主仓源码零改动；改到 patch 锚点行时 fail-closed 报停并提示更新 `PATCH_RULES`。详见 `share-build/BUILD.md`。
-
-## agent 操作契约（红线）
-
-1. **禁 taskkill WorkBuddy 进程树**——命令工具与自动化运行时均属其子树，会杀掉宿主。
-2. **冻结 exe 只冻结 boot.py**：外置脚本新增 import 必须在 `build.py` 的 `HIDDEN` 或 `boot.py` 直接导入集合内，否则 exe 态 `ModuleNotFoundError` 被无控制台静默吞。改 boot.py／依赖集合才需重打包；改外置 `.py`／config 直接生效。
-3. **入口直接 import 的外置模块须显式 `sys.path.insert(0, <脚本目录>)`**——`runpy.run_path` 不自动加脚本目录。
-4. **推送由阁主手动**；AI 只 commit。
-5. **版本迭代两处同步**：README、CHANGELOG；以 `defaults.APP_VERSION` 为单一真源（机检 R16 锁定），改后 grep 旧表述清零。项目记忆不硬编版本号、不参与同步——查版本读真源与 CHANGELOG，不在记忆写死。
 
 ## 已知边界
 
