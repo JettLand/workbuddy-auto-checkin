@@ -89,7 +89,7 @@ class RetryWindowTests(unittest.TestCase):
         self._set_clock(*[base] * 10)  # 每次 now 都在同一天，永不跨日
         # 第 8 次后返回 ok 收尾
         self.g["run_once"] = mock.Mock(side_effect=["error"] * 8 + ["ok"])
-        result = self._fn()({})
+        result, _identity = self._fn()({})
         self.assertEqual(result, "ok")
         self.assertEqual(self.sleeps[:8],
                          [600, 1200, 1800, 2400, 3000, 3600, 3600, 3600])
@@ -98,8 +98,9 @@ class RetryWindowTests(unittest.TestCase):
         """下一次等待跨过自然日 00:00 → 日志 + _alert 一次、不再 sleep。"""
         # attempt 1，wait 600s；now=23:55 → 23:55+600=次日 00:05 跨日
         self._set_clock(_dt.datetime(2026, 1, 1, 23, 55))
-        result = self._fn()({})
+        result, identity = self._fn()({})
         self.assertEqual(result, "error")
+        self.assertIsNone(identity)  # 跨日终止无有效凭证
         self.assertEqual(len(self.alerts), 1)
         self.assertEqual(self.alerts[0][2], "network")
         self.assertEqual(self.sleeps, [])
@@ -110,7 +111,7 @@ class RetryWindowTests(unittest.TestCase):
         base = _dt.datetime(2026, 1, 1, 0, 5)
         self._set_clock(*[base] * 3)
         self.g["run_once"] = mock.Mock(side_effect=["error", "error", "ok"])
-        result = self._fn()({})
+        result, _identity = self._fn()({})
         self.assertEqual(result, "ok")
         self.assertEqual(len(self.balloons), 3)
         self.assertEqual(self.alerts, [])
@@ -120,7 +121,9 @@ class RetryWindowTests(unittest.TestCase):
         base = _dt.datetime(2026, 1, 1, 0, 5)
         self._set_clock(base)
         self.g["run_once"] = mock.Mock(return_value="ok")
-        self.assertEqual(self._fn()({}), "ok")
+        result, identity = self._fn()({})
+        self.assertEqual(result, "ok")
+        self.assertEqual(identity, ("t", "u", "d"))  # 返回本次实际用凭证
         self.assertEqual(len(self.sleeps), 1)
         self.assertEqual(self.g["run_once"].call_count, 1)
 
@@ -129,7 +132,9 @@ class RetryWindowTests(unittest.TestCase):
         base = _dt.datetime(2026, 1, 1, 0, 5)
         self._set_clock(base)
         self.g["run_once"] = mock.Mock(return_value="already")
-        self.assertEqual(self._fn()({}), "already")
+        result, identity = self._fn()({})
+        self.assertEqual(result, "already")
+        self.assertEqual(identity, ("t", "u", "d"))
 
     def test_exception_continues_and_increments(self):
         """异常分支仍继续重试，且 attempt 自增（否则无界循环卡死）。"""
@@ -137,7 +142,8 @@ class RetryWindowTests(unittest.TestCase):
         self._set_clock(*[base] * 4)
         self.g["run_once"] = mock.Mock(side_effect=[
             RuntimeError("boom"), RuntimeError("boom"), "ok"])
-        self.assertEqual(self._fn()({}), "ok")
+        result, _identity = self._fn()({})
+        self.assertEqual(result, "ok")
         # 前两次异常各等一次（600/1200）后第三次成功
         self.assertEqual(len(self.sleeps), 3)
         self.assertTrue(any("ERROR" in m for _, m in self.emitted))

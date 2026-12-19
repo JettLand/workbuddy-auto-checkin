@@ -437,8 +437,9 @@ def _retry_network(cfg):
     置顶告警后返回 error，留待次日定时轮接管。中间每次重试只记日志 +
     轻量气泡，不弹窗。无界循环，出口仅「重试成功 / 跨日终止」两条。
 
-    每次重试重新取凭证（期间客户端可能刷新登录态），与原 run_once 自取
-    凭证语义一致；仅同一轮内的 run_once↔verify 复用 _run 注入的凭证。
+    每次重试重新取凭证（期间客户端可能刷新登录态）；返回二元组
+    (result, identity)，identity 为本次实际用于 run_once 的凭证，供编排层
+    复核；跨日终止返回 ("error", None)。
     """
     attempt = 1
     while True:
@@ -450,7 +451,7 @@ def _retry_network(cfg):
             _alert(APP_NAME,
                    "网络异常导致今日签到失败，次日定时将自动重试，"
                    "请检查网络后打开客户端使用补签卡。", "network")
-            return "error"
+            return ("error", None)
         time.sleep(wait)
         try:
             identity = credential_store.get_identity()
@@ -467,7 +468,7 @@ def _retry_network(cfg):
             except Exception as e:
                 log("retry balloon ERROR %s: %s" % (type(e).__name__, e), tag="misc")
         if result != "error":
-            return result
+            return (result, identity)
         attempt += 1
 
 
