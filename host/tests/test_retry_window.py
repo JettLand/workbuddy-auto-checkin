@@ -20,6 +20,16 @@ if HOST not in sys.path:
 PLUGIN = os.path.join(HOST, "plugins", "03_checkin.py")
 
 
+def _load_plugin():
+    import importlib.util
+    from core.plugin_spec import make_ctx
+    spec = importlib.util.spec_from_file_location("_wb_test_03", PLUGIN)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return vars(mod), make_ctx()
+
+
+
 class _FakeDateTime:
     """可控 now()：按给定时刻序列返回，耗尽则停在最后一刻。"""
     seq = []
@@ -37,9 +47,7 @@ class _FakeDateTime:
 
 class RetryWindowTests(unittest.TestCase):
     def setUp(self):
-        from core.plugin_spec import make_ctx
-        g = runpy.run_path(PLUGIN, init_globals=vars(make_ctx()).copy())
-        self.g = g["_retry_network"].__globals__
+        self.g, self.ctx = _load_plugin()
         self.emitted = []
         self.alerts = []
         self.balloons = []
@@ -60,10 +68,10 @@ class RetryWindowTests(unittest.TestCase):
         _FakeDateTime.seq = []
         _FakeDateTime._i = 0
         self.patchers = [
+            mock.patch.object(self.ctx, "log", rec),
+            mock.patch.object(self.ctx, "_alert", alert),
+            mock.patch.object(self.ctx, "_tray_balloon", balloon),
             mock.patch.dict(self.g, {
-                "log": rec,
-                "_alert": alert,
-                "_tray_balloon": balloon,
                 "time": mock.Mock(sleep=sleeper),
                 "datetime": mock.Mock(datetime=_FakeDateTime,
                                       timedelta=_dt.timedelta),
@@ -89,7 +97,7 @@ class RetryWindowTests(unittest.TestCase):
         self._set_clock(*[base] * 10)  # 每次 now 都在同一天，永不跨日
         # 第 8 次后返回 ok 收尾
         self.g["run_once"] = mock.Mock(side_effect=["error"] * 8 + ["ok"])
-        result, _identity = self._fn()({})
+        result, _identity = self._fn()(self.ctx, {})
         self.assertEqual(result, "ok")
         self.assertEqual(self.sleeps[:8],
                          [600, 1200, 1800, 2400, 3000, 3600, 3600, 3600])
@@ -98,7 +106,7 @@ class RetryWindowTests(unittest.TestCase):
         """下一次等待跨过自然日 00:00 → 日志 + _alert 一次、不再 sleep。"""
         # attempt 1，wait 600s；now=23:55 → 23:55+600=次日 00:05 跨日
         self._set_clock(_dt.datetime(2026, 1, 1, 23, 55))
-        result, identity = self._fn()({})
+        result, identity = self._fn()(self.ctx, {})
         self.assertEqual(result, "error")
         self.assertIsNone(identity)  # 跨日终止无有效凭证
         self.assertEqual(len(self.alerts), 1)
@@ -111,7 +119,7 @@ class RetryWindowTests(unittest.TestCase):
         base = _dt.datetime(2026, 1, 1, 0, 5)
         self._set_clock(*[base] * 3)
         self.g["run_once"] = mock.Mock(side_effect=["error", "error", "ok"])
-        result, _identity = self._fn()({})
+        result, _identity = self._fn()(self.ctx, {})
         self.assertEqual(result, "ok")
         self.assertEqual(len(self.balloons), 3)
         self.assertEqual(self.alerts, [])
@@ -121,7 +129,7 @@ class RetryWindowTests(unittest.TestCase):
         base = _dt.datetime(2026, 1, 1, 0, 5)
         self._set_clock(base)
         self.g["run_once"] = mock.Mock(return_value="ok")
-        result, identity = self._fn()({})
+        result, identity = self._fn()(self.ctx, {})
         self.assertEqual(result, "ok")
         self.assertEqual(identity, ("t", "u", "d"))  # 返回本次实际用凭证
         self.assertEqual(len(self.sleeps), 1)
@@ -132,7 +140,7 @@ class RetryWindowTests(unittest.TestCase):
         base = _dt.datetime(2026, 1, 1, 0, 5)
         self._set_clock(base)
         self.g["run_once"] = mock.Mock(return_value="already")
-        result, identity = self._fn()({})
+        result, identity = self._fn()(self.ctx, {})
         self.assertEqual(result, "already")
         self.assertEqual(identity, ("t", "u", "d"))
 
@@ -141,7 +149,7 @@ class RetryWindowTests(unittest.TestCase):
         base = _dt.datetime(2026, 1, 1, 0, 5)
         self._set_clock(base)
         self.g["run_once"] = mock.Mock(return_value="token_invalid")
-        result, identity = self._fn()({})
+        result, identity = self._fn()(self.ctx, {})
         self.assertEqual(result, "token_invalid")
         self.assertEqual(identity, ("t", "u", "d"))
 
@@ -151,7 +159,7 @@ class RetryWindowTests(unittest.TestCase):
         self._set_clock(*[base] * 4)
         self.g["run_once"] = mock.Mock(side_effect=[
             RuntimeError("boom"), RuntimeError("boom"), "ok"])
-        result, _identity = self._fn()({})
+        result, _identity = self._fn()(self.ctx, {})
         self.assertEqual(result, "ok")
         # 前两次异常各等一次（600/1200）后第三次成功
         self.assertEqual(len(self.sleeps), 3)
@@ -171,13 +179,15 @@ class RetryWindowTests(unittest.TestCase):
         # 行为侧：_alert 恰 1 处（仅跨日终止）
         alerts = [n for n in ast.walk(fn)
                   if isinstance(n, ast.Call)
-                  and isinstance(n.func, ast.Name) and n.func.id == "_alert"]
+                  and isinstance(n.func, ast.Attribute)
+                  and isinstance(n.func.value, ast.Name)
+                  and n.func.value.id == "ctx" and n.func.attr == "_alert"]
         self.assertEqual(len(alerts), 1)
 
     def test_alert_text_has_no_hardcoded_count(self):
         """跨日文案不写死 6 次（原 % RETRY_MAX 会与新次数不符）。"""
         self._set_clock(_dt.datetime(2026, 1, 1, 23, 55))
-        self._fn()({})
+        self._fn()(self.ctx, {})
         self.assertNotIn("6 次", self.alerts[0][1])
 
 

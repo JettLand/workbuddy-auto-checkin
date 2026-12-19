@@ -176,7 +176,7 @@ class ContractTests(unittest.TestCase):
             t = ast.parse(f.read())
         fn = [n for n in t.body if isinstance(n, ast.FunctionDef) and n.name == "main"][0]
         src = ast.unparse(fn)
-        self.assertLess(src.index("run_once()"), src.index("_run('startup')"))
+        self.assertLess(src.index("run_once()"), src.index("_run(ctx, 'startup')"))
 
     def test_tray_channel_before_payload_thread(self):
         with open(os.path.join(HOST, "gui", "bootstrap.py"), encoding="utf-8") as f:

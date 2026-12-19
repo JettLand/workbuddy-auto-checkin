@@ -15,6 +15,21 @@ if HOST not in sys.path:
     sys.path.insert(0, HOST)
 
 
+def _load_plugin(rel):
+    """按路径 import 插件模块（C2），返回 (module_globals, ctx)。
+
+    函数真实查找用模块 __globals__（模块级 helper/依赖仍在此打桩）；
+    底座能力则经参数 ctx 取（打桩 ctx 属性）。
+    """
+    import importlib.util
+    from core.plugin_spec import make_ctx
+    p = os.path.join(HOST, rel)
+    spec = importlib.util.spec_from_file_location("_wb_test_" + rel[:-3], p)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return vars(mod), make_ctx()
+
+
 class RespDataTests(unittest.TestCase):
     """_resp_data：JSON 解析容错。"""
 
@@ -210,12 +225,7 @@ class ActivationModelTests(unittest.TestCase):
     """动态选模：选模规则 / 缓存幂等 / 接口重试 / 缓存兜底 / 上报解耦判据。"""
 
     def setUp(self):
-        import runpy
-        from core.plugin_spec import make_ctx
-        g = runpy.run_path(os.path.join(HOST, "plugins", "04_growth.py"),
-                           init_globals=vars(make_ctx()).copy())
-        # runpy 返回的是 globals 副本；函数实际查找用 __globals__，mock 须作用于后者
-        self.g = g["_choose_lowest_model"].__globals__
+        self.g, self.ctx = _load_plugin("plugins/04_growth.py")
 
     def _models(self):
         return [
@@ -267,12 +277,12 @@ class ActivationModelTests(unittest.TestCase):
         def fake_save(u, *a, **k):
             saved.append(u)      # 记录调用次数与入参
             cfg.update(u)        # 模拟写回后下次读 cfg 能拿到新缓存
-        with mock.patch.dict(g, {"_save_config": fake_save}):
-            self.assertTrue(g["_cache_models"](cfg, self._models()))
+        with mock.patch.object(self.ctx, "_save_config", fake_save):
+            self.assertTrue(g["_cache_models"](self.ctx, cfg, self._models()))
             self.assertEqual(len(saved), 1)
             self.assertIn("batch_updated_at", saved[0][g["_ACTIVATION_CACHE_KEY"]])
             # 相同内容再写 → 跳过
-            self.assertFalse(g["_cache_models"](cfg, self._models()))
+            self.assertFalse(g["_cache_models"](self.ctx, cfg, self._models()))
             self.assertEqual(len(saved), 1)
 
     def test_fetch_retries_then_cache_fallback(self):
@@ -283,10 +293,10 @@ class ActivationModelTests(unittest.TestCase):
         gcfg = {"api_base": "https://copilot.tencent.com/v2", **cached}
         body = json.dumps({"data": {"models": [], "agents": []}}).encode()
         mock_get = mock.Mock(return_value=(200, body))
-        with mock.patch.dict(g, {"get": mock_get}):
+        with mock.patch.object(self.ctx, "get", mock_get):
             with mock.patch.object(g["time"], "sleep") as msl:
                 mid, name, from_cache = g["_pick_activation_model"](
-                    gcfg, "t", "u", "d", {})
+                    self.ctx, gcfg, "t", "u", "d", {})
         self.assertEqual(mock_get.call_count, g["_ACTIVATION_FETCH_RETRIES"] + 1)
         self.assertEqual(msl.call_count, g["_ACTIVATION_FETCH_RETRIES"])
         self.assertEqual(mid, "hy4flash-free")
@@ -296,10 +306,10 @@ class ActivationModelTests(unittest.TestCase):
         """接口全败且无缓存 → (None,...) 由调用方日志+弹窗。"""
         g = self.g
         mock_get = mock.Mock(return_value=(0, b"{}"))
-        with mock.patch.dict(g, {"get": mock_get}):
+        with mock.patch.object(self.ctx, "get", mock_get):
             with mock.patch.object(g["time"], "sleep"):
                 result = g["_pick_activation_model"](
-                    {"api_base": "https://x"}, "t", "u", "d", {})
+                    self.ctx, {"api_base": "https://x"}, "t", "u", "d", {})
         self.assertEqual(result, (None, None, False))
 
 
@@ -307,11 +317,7 @@ class ActivationScoreGateTests(unittest.TestCase):
     """S1-S0 判据链路：HTTP 不作判据 / 首报达标即止 / 未达标退避复用原 id 补发 / 仍败弹窗。"""
 
     def setUp(self):
-        import runpy
-        from core.plugin_spec import make_ctx
-        g = runpy.run_path(os.path.join(HOST, "plugins", "04_growth.py"),
-                           init_globals=vars(make_ctx()).copy())
-        self.g = g["_activation_do"].__globals__
+        self.g, self.ctx = _load_plugin("plugins/04_growth.py")
 
     def _cfg(self):
         return {"api_base": "https://x/v2", "activity_paths": ["/activity/heatmap"],
@@ -321,7 +327,7 @@ class ActivationScoreGateTests(unittest.TestCase):
         """scores: _activity_fetch 依次返回（开头判据 + 每次读分）；report_codes: 每次上报 HTTP。"""
         g = self.g
         acts = iter(scores)
-        def fake_fetch(cfg, token, uid, domain, paths, *a, **k):
+        def fake_fetch(ctx, cfg, token, uid, domain, paths, *a, **k):
             s = next(acts, 0)
             return "ok", {"score": s, "is_active": False}
         codes = iter(report_codes)
@@ -336,16 +342,18 @@ class ActivationScoreGateTests(unittest.TestCase):
             on_line('data: {"id":"m1","choices":[]}')
             on_line("data: [DONE]")
             return 200
+        # 模块级 helper 仍打桩在模块 globals；底座能力打桩在参数 ctx
         patchers = [
             mock.patch.dict(g, {
                 "_activity_fetch": fake_fetch,
                 "_pick_activation_model": mock.Mock(return_value=("hy4flash-free", "Hy4 flash", False)),
-                "post": fake_post,
-                "post_stream": fake_stream,
-                "_alert": mock.Mock(),
-                "_tray_balloon": mock.Mock(),
-                "new_client_token": mock.Mock(side_effect=["a1", "b1", "c1", "d1", "e1", "f1"]),
             }),
+            mock.patch.object(self.ctx, "post", fake_post),
+            mock.patch.object(self.ctx, "post_stream", fake_stream),
+            mock.patch.object(self.ctx, "_alert", mock.Mock()),
+            mock.patch.object(self.ctx, "_tray_balloon", mock.Mock()),
+            mock.patch.object(self.ctx, "new_client_token",
+                              mock.Mock(side_effect=["a1", "b1", "c1", "d1", "e1", "f1"])),
             mock.patch.object(g["time"], "sleep"),
         ]
         for p in patchers:
@@ -356,16 +364,16 @@ class ActivationScoreGateTests(unittest.TestCase):
     def test_first_report_reaches_target_only_once(self):
         """首报后 S0=0→S1=2 达标：只上报一次、不弹窗、返回 True。"""
         bodies = self._patch_env(scores=[0, 2], report_codes=[200])
-        ok = self.g["_activation_do"](self._cfg(), ("t", "u", "d"))
+        ok = self.g["_activation_do"](self.ctx, self._cfg(), ("t", "u", "d"))
         self.assertTrue(ok)
         self.assertEqual(len(bodies), 1)
-        self.g["_alert"].assert_not_called()
-        self.g["_tray_balloon"].assert_not_called()
+        self.ctx._alert.assert_not_called()
+        self.ctx._tray_balloon.assert_not_called()
 
     def test_unreached_resends_with_same_ids(self):
         """首报未达标（S1=0）→ 退避后用同一 rid/mid 补发，S2=2 达标：上报两次、id 不变。"""
         bodies = self._patch_env(scores=[0, 0, 2], report_codes=[200, 200])
-        ok = self.g["_activation_do"](self._cfg(), ("t", "u", "d"))
+        ok = self.g["_activation_do"](self.ctx, self._cfg(), ("t", "u", "d"))
         self.assertTrue(ok)
         self.assertEqual(len(bodies), 2)
         # 复用同一事件 id（拟真：撞限流重试同一事件，不换 id 刷分）
@@ -375,27 +383,27 @@ class ActivationScoreGateTests(unittest.TestCase):
     def test_http_429_but_scored_succeeds_once(self):
         """首报 HTTP=429 但计分已增长 → 达标即止：只上报一次、不补发。"""
         bodies = self._patch_env(scores=[0, 2], report_codes=[429])
-        ok = self.g["_activation_do"](self._cfg(), ("t", "u", "d"))
+        ok = self.g["_activation_do"](self.ctx, self._cfg(), ("t", "u", "d"))
         self.assertTrue(ok)
         self.assertEqual(len(bodies), 1)  # 429 但加分 → 不再补发
-        self.g["_alert"].assert_not_called()
+        self.ctx._alert.assert_not_called()
 
     def test_all_unreached_alerts(self):
         """两次上报后 score 均未增 → 日志+弹窗提醒、返回 False、不静默吞失败。"""
         bodies = self._patch_env(scores=[0, 0, 0], report_codes=[200, 200])
-        ok = self.g["_activation_do"](self._cfg(), ("t", "u", "d"))
+        ok = self.g["_activation_do"](self.ctx, self._cfg(), ("t", "u", "d"))
         self.assertFalse(ok)
         self.assertEqual(len(bodies), 2)
-        self.g["_alert"].assert_called_once()
-        self.g["_tray_balloon"].assert_called_once()
+        self.ctx._alert.assert_called_once()
+        self.ctx._tray_balloon.assert_called_once()
 
     def test_report_not_delivered_resends_then_alerts(self):
         """首报 HTTP 非200 → 仍重发一次；重发未达标则弹窗。"""
         bodies = self._patch_env(scores=[0, 0], report_codes=[0, 200])
-        ok = self.g["_activation_do"](self._cfg(), ("t", "u", "d"))
+        ok = self.g["_activation_do"](self.ctx, self._cfg(), ("t", "u", "d"))
         self.assertFalse(ok)
         self.assertEqual(len(bodies), 2)  # 首报未送达也触发重发
-        self.g["_alert"].assert_called_once()
+        self.ctx._alert.assert_called_once()
 
     def test_score_gain_text_readable(self):
         """活跃分文案可读：有效分显示 X→Y(+Z)，读不到显示『未读到』，不暴露 S0/S1。"""
@@ -419,8 +427,8 @@ class ActivationScoreGateTests(unittest.TestCase):
         def rec(msg, *a, **k):
             logs.append(msg)
 
-        with mock.patch.dict(self.g, {"log": rec}):
-            ok = self.g["_activation_do"](self._cfg(), ("t", "u", "d"))
+        with mock.patch.object(self.ctx, "log", rec):
+            ok = self.g["_activation_do"](self.ctx, self._cfg(), ("t", "u", "d"))
         self.assertTrue(ok)
         success = [x for x in logs if "活跃度激活成功" in x]
         self.assertEqual(len(success), 1)
@@ -440,21 +448,17 @@ class CheckinSkipLogTests(unittest.TestCase):
     """已签到跳过由签到模块自报：already 两码各一条 [checkin] skipped；ok 不追加。"""
 
     def setUp(self):
-        import runpy
-        from core.plugin_spec import make_ctx
-        g = runpy.run_path(os.path.join(HOST, "plugins", "03_checkin.py"),
-                           init_globals=vars(make_ctx()).copy())
-        self.g = g["run_once"].__globals__
+        self.g, self.ctx = _load_plugin("plugins/03_checkin.py")
         self.emitted = []
 
         def rec(msg, tag=None):
             self.emitted.append((tag, msg))
 
         self.patchers = [
+            mock.patch.object(self.ctx, "log", rec),
+            mock.patch.object(self.ctx, "_token_expiry_info", lambda cfg: (None, None)),
             mock.patch.dict(self.g, {
-                "log": rec,
-                "_token_expiry_info": lambda cfg: (None, None),
-                "device_token": lambda cfg: "dt",
+                "device_token": lambda ctx, cfg: "dt",
                 "checkin_headers": lambda cfg, dt: {"X-Device-Token": dt},
             }),
             mock.patch.object(self.g["credential_store"],
@@ -475,8 +479,8 @@ class CheckinSkipLogTests(unittest.TestCase):
                 if "skipped（今日已签到）" in m]
 
     def _run_with(self, responses):
-        with mock.patch.dict(self.g, {"post": mock.Mock(side_effect=responses)}):
-            return self.g["run_once"](self.cfg, ("t", "u", "d"))
+        with mock.patch.object(self.ctx, "post", mock.Mock(side_effect=responses)):
+            return self.g["run_once"](self.ctx, self.cfg, ("t", "u", "d"))
 
     def test_status_confirmed_already_emits_checkin_skip(self):
         """状态端点 today_checked_in=True → already，签到模块自报 [checkin] skipped。"""

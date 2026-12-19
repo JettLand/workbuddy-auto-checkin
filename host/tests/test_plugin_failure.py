@@ -17,6 +17,9 @@ import sys
 import tempfile
 import unittest
 from unittest import mock
+from types import SimpleNamespace
+
+_FAKE_CTX = SimpleNamespace()
 
 os.environ["WB_CHECKIN_LOG_STDOUT_ONLY"] = "1"  # 测试日志只打印不落盘
 
@@ -61,11 +64,11 @@ class LoadFailureTests(unittest.TestCase):
                 "from core.plugin_spec import PluginSpec\n"
                 "SPEC = PluginSpec(name='good', role='normal', "
                 "ticks=('t',), switches=('s',))\n"
-                "def t(cfg): pass\n")
+                "def t(ctx, cfg): pass\n")
         before = _log_hash()
         with mock.patch.object(P, "log") as mlog, \
                 mock.patch.object(P, "_alert"):
-            nodes = P._discover_plugins(d, {})
+            nodes = P._discover_plugins(d)
         msgs = _messages(mlog)
         self.assertTrue(any("plugin load ERROR" in m and "01_bad.py" in m
                             for m in msgs), "坏插件须记 plugin load ERROR")
@@ -93,12 +96,12 @@ class RuntimeFailureTests(unittest.TestCase):
         for p in patchers:
             self.addCleanup(p.stop)
         before = _log_hash()
-        O._run("startup")
+        O._run(_FAKE_CTX, "startup")
         self.assertEqual(_log_hash(), before, "daemon.log 零污染")
         return _messages(ms[4])
 
     def test_primary_tick_exception_dispatch_then_error(self):
-        def bad(cfg, identity):
+        def bad(ctx, cfg, identity):
             raise RuntimeError("primary-boom")
         msgs = self._run_with([_node("primary", [(bad, "sw")])])
         self.assertIn("trigger -> startup", msgs, "派工行前置须留痕")
@@ -109,7 +112,7 @@ class RuntimeFailureTests(unittest.TestCase):
                              for m in msgs), "整轮中断不应有收尾行")
 
     def test_normal_tick_exception_no_immediate_result_line(self):
-        def bad(cfg):
+        def bad(ctx, cfg):
             raise RuntimeError("normal-boom")
         msgs = self._run_with([_node("normal", [(bad, "sw")])])
         self.assertIn("trigger -> startup", msgs, "派工行前置须留痕")

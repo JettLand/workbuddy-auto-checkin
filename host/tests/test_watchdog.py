@@ -8,6 +8,9 @@ import os
 import sys
 import unittest
 from unittest import mock
+from types import SimpleNamespace
+
+_FAKE_CTX = SimpleNamespace()
 
 os.environ["WB_CHECKIN_LOG_STDOUT_ONLY"] = "1"
 
@@ -80,7 +83,7 @@ class WatchdogTests(unittest.TestCase):
     def test_normal_round_no_watchdog(self):
         """充裕预算：所有阶段跑完，无 watchdog 日志、无告警。"""
         self._make([0, 1, 2, 3, 4, 5, 6, 7, 8])
-        self.O._run("test")
+        self.O._run(_FAKE_CTX, "test")
         self.assertFalse(self._has_watchdog_log())
         self.mock_alert.assert_not_called()
         self.assertEqual(self.normal[0].call_count, 1)
@@ -90,7 +93,7 @@ class WatchdogTests(unittest.TestCase):
         """guard 后检查点超时：提前 return，probe/primary 不跑，告警一次。"""
         # monotonic: _t0=0, _watchdog_check(guard后)=1000 -> 超限
         self._make([0, 1000, 1001])
-        self.O._run("test")
+        self.O._run(_FAKE_CTX, "test")
         self.assertTrue(self._has_watchdog_log())
         self.assertEqual(self.mock_alert.call_count, 1)
         self.assertEqual(self.mock_alert.call_args[0][2], "watchdog")
@@ -100,7 +103,7 @@ class WatchdogTests(unittest.TestCase):
         """probe 后检查点超时：primary 不跑。"""
         # _t0=0, guard后=1(ok), probe后=1000(超限)
         self._make([0, 1, 1000, 1001])
-        self.O._run("test")
+        self.O._run(_FAKE_CTX, "test")
         self.assertTrue(self._has_watchdog_log())
         self.assertEqual(self.primary.call_count, 0)
 
@@ -109,7 +112,7 @@ class WatchdogTests(unittest.TestCase):
         # ok 路径 monotonic 调用序：起点=0, guard后=1, probe后=2,
         # normal第1个tick前=1000（超限）→ 两个 normal tick 都跳过
         self._make([0, 1, 2, 1000, 1001])
-        self.O._run("test")
+        self.O._run(_FAKE_CTX, "test")
         self.assertTrue(self._has_watchdog_log())
         self.assertEqual(self.normal[0].call_count, 0)
         self.assertEqual(self.normal[1].call_count, 0)
@@ -123,7 +126,7 @@ class WatchdogTests(unittest.TestCase):
         # normal前=100001（相对重置起点仅 1s，不超限）
         self._make([0, 1, 2, 100000, 100001, 100002, 100003],
                    primary="error", retry="ok", verify=True)
-        self.O._run("test")
+        self.O._run(_FAKE_CTX, "test")
         self.assertFalse(self._has_watchdog_log())
         self.mock_alert.assert_not_called()
         self.assertEqual(self.normal[0].call_count, 1)
@@ -137,7 +140,7 @@ class WatchdogTests(unittest.TestCase):
         # 起点=0, guard后=1, probe后=2, 补跑后重置=0, normal前=1000(超限)
         self._make([0, 1, 2, 0, 1000, 1001],
                    primary="error", retry="error", normal_ticks=1)
-        self.O._run("test")
+        self.O._run(_FAKE_CTX, "test")
         self.assertTrue(self._has_watchdog_log())
         codes = [c.args[0] for c in self.mock_note.call_args_list]
         self.assertIn("error", codes)

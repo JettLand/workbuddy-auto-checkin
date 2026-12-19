@@ -7,6 +7,9 @@ import os
 import sys
 import unittest
 from unittest import mock
+from types import SimpleNamespace
+
+_FAKE_CTX = SimpleNamespace()
 
 os.environ["WB_CHECKIN_LOG_STDOUT_ONLY"] = "1"  # 测试日志只打印不落盘
 
@@ -139,20 +142,20 @@ class RunRouteTests(unittest.TestCase):
         return [c.args[0] for c in self.m_note.call_args_list]
 
     def test_run_verify_failure_routes_to_verify_missing(self):
-        self.O._run("test")
+        self.O._run(_FAKE_CTX, "test")
         self.assertIn("verify_missing", self._codes())
         self.assertNotIn("ok", self._codes())
         self.m_alert.assert_not_called()  # 无直接弹窗，全部经 _note_outcome
 
     def test_run_success_routes_to_ok(self):
         self.verify.return_value = True
-        self.O._run("test")
+        self.O._run(_FAKE_CTX, "test")
         self.assertIn("ok", self._codes())
         self.assertNotIn("verify_missing", self._codes())
 
     def test_verify_failure_logs_uncertain_trigger(self):
         """verify 缺卡：收尾行 trigger -> uncertain，不得 trigger -> ok。"""
-        self.O._run("test")
+        self.O._run(_FAKE_CTX, "test")
         msgs = [c.args[0] for c in self.mocks[4].call_args_list]
         self.assertIn("trigger -> uncertain", msgs)
         self.assertNotIn("trigger -> ok", msgs)
@@ -208,7 +211,7 @@ class RetryRouteTests(unittest.TestCase):
     def test_retry_ok_verify_missing_marks_uncertain(self):
         """补跑返回 ok 但活动日历缺卡 → trigger -> uncertain，且已复核。"""
         self._make("ok", False)
-        self.O._run("test")
+        self.O._run(_FAKE_CTX, "test")
         self.assertEqual(self.verify.call_count, 1)
         self.assertIn("trigger -> uncertain", self._triggers())
         self.assertNotIn("trigger -> ok", self._triggers())
@@ -216,21 +219,21 @@ class RetryRouteTests(unittest.TestCase):
     def test_retry_ok_verify_ok_marks_ok(self):
         """补跑返回 ok 且复核通过 → trigger -> ok。"""
         self._make("ok", True)
-        self.O._run("test")
+        self.O._run(_FAKE_CTX, "test")
         self.assertEqual(self.verify.call_count, 1)
         self.assertIn("trigger -> ok", self._triggers())
 
     def test_retry_already_also_verifies(self):
         """补跑返回 already（裸码）也走复核（回退 ok hook 的 verify）。"""
         self._make("already", True)
-        self.O._run("test")
+        self.O._run(_FAKE_CTX, "test")
         self.assertEqual(self.verify.call_count, 1)
         self.assertIn("trigger -> already", self._triggers())
 
     def test_retry_error_no_verify(self):
         """补跑全失败返回 error → 不复核，收尾 trigger -> error。"""
         self._make("error", True)
-        self.O._run("test")
+        self.O._run(_FAKE_CTX, "test")
         self.assertEqual(self.verify.call_count, 0)
         self.assertIn("trigger -> error", self._triggers())
 
@@ -295,7 +298,7 @@ class RetrySecondDispatchTests(unittest.TestCase):
     def test_retry_token_invalid_reuses_force_and_reruns(self):
         """补跑带回 token_invalid → 走主链同一 force 换发重跑，只一次。"""
         self._setup("token_invalid", with_force=True, rerun="ok")
-        self.O._run("test")
+        self.O._run(_FAKE_CTX, "test")
         self.assertEqual(len(self._force_calls()), 1)   # force 仅一次
         self.assertTrue(any("trigger rerun" in (c.args[0] if c.args else "")
                             for c in self.mock_log.call_args_list))
@@ -305,7 +308,7 @@ class RetrySecondDispatchTests(unittest.TestCase):
     def test_retry_token_invalid_no_second_force(self):
         """force 重跑仍是 token_invalid 时不再 force（防互相递归）。"""
         self._setup("token_invalid", with_force=True, rerun="token_invalid")
-        self.O._run("test")
+        self.O._run(_FAKE_CTX, "test")
         self.assertEqual(len(self._force_calls()), 1)
         codes = [c.args[0] for c in self.mock_note.call_args_list]
         self.assertIn("token_invalid", codes)
@@ -313,7 +316,7 @@ class RetrySecondDispatchTests(unittest.TestCase):
     def test_retry_auth_failed_has_alert_text_and_count(self):
         """补跑带回 auth_failed → 同口径文案 + 计数（文案单一源）。"""
         self._setup("auth_failed")
-        self.O._run("test")
+        self.O._run(_FAKE_CTX, "test")
         codes = [c.args for c in self.mock_note.call_args_list]
         self.assertIn("auth_failed", [c[0] for c in codes])
         auth = next(c for c in codes if c[0] == "auth_failed")
@@ -324,9 +327,9 @@ class RetrySecondDispatchTests(unittest.TestCase):
     def test_retry_ok_verify_uses_retry_identity(self):
         """F2：补跑成功复核用补跑那次的凭证，而非主链旧凭证。"""
         self._setup("ok")
-        self.O._run("test")
+        self.O._run(_FAKE_CTX, "test")
         self.assertEqual(self.verify.call_count, 1)
-        self.assertEqual(self.verify.call_args[0][1], self.retry_id)
+        self.assertEqual(self.verify.call_args[0][2], self.retry_id)
 
 
 class RenewAlertUnchangedTests(unittest.TestCase):
@@ -400,7 +403,7 @@ class IdentityFailureAlertTests(unittest.TestCase):
 
     def test_primary_identity_failure_alerts_and_returns(self):
         self._install_graph([], [RuntimeError("取登录态失败")])
-        self.O._run("startup")
+        self.O._run(_FAKE_CTX, "startup")
         self.m_alert.assert_called_once()
         self.assertEqual(self.m_alert.call_args[0][2], "identity failed")
         self.m_note.assert_not_called()  # 不走结果收敛
@@ -411,12 +414,12 @@ class IdentityFailureAlertTests(unittest.TestCase):
 
     def test_identity_failure_does_not_touch_renew_flag(self):
         self._install_graph([], [RuntimeError("取登录态失败")])
-        self.O._run("startup")
+        self.O._run(_FAKE_CTX, "startup")
         self.assertFalse(self.O._RENEW_FAILED_ALERTED)
 
     def test_force_reread_failure_alerts_too(self):
         """401 force 换发成功后重取令牌失败：同样弹窗并终止本轮。"""
-        guard = mock.Mock(side_effect=lambda cfg, force=False: "success" if force else "skipped")
+        guard = mock.Mock(side_effect=lambda ctx, cfg, force=False: "success" if force else "skipped")
         pfn = mock.Mock(return_value="token_invalid")
         spec401 = type("Spec", (), {"hooks": {"token_invalid": "__force_renew_and_rerun__"}})
         graph = [
@@ -434,7 +437,7 @@ class IdentityFailureAlertTests(unittest.TestCase):
         im.start()
         self.addCleanup(im.stop)
 
-        self.O._run("startup")
+        self.O._run(_FAKE_CTX, "startup")
         self.m_alert.assert_called_once()
         self.assertEqual(self.m_alert.call_args[0][2], "identity failed")
         self.assertTrue(any("identity 重取失败" in str(c)
