@@ -169,22 +169,16 @@ PATCH_RULES = (
      '    payload.main()',
      1),
     # 静态化②：core/plugins 顶层 import 插件模块，使 Nuitka 静态可见（模块名动态发现）。
-    # 治本补偿：动态版 runpy 用 init_globals 在插件模块体执行前注入底座符号；静态 import
-    # 则在模块体执行时即需 make_note/new_client_token（growth/buddy_box 顶层 note=make_note()）。
-    # 这里在 import 插件前把 ctx 工厂预热到 builtins（插件全局查找回退），import 完成由
-    # 静态化③的 setattr 用同一 ctx 真源覆盖——等价动态语义，符号单一真源、零硬编码插件名。
+    # C2：插件底座能力经参数 ctx 取得，模块顶层不再依赖注入符号（note 惰性化），
+    # 故无需 builtins 预热 / setattr 注入——只需顶层 import 供 Nuitka 发现。
     ("core/plugins.py",
-     'from .plugin_spec import PluginSpec, effective_phase, make_ctx\n',
-     'from .plugin_spec import PluginSpec, effective_phase, make_ctx\n'
-     + 'import builtins as _static_blt\n'
-     + 'for _ctx_k in ("make_note", "new_client_token"):\n'
-     + '    if not hasattr(_static_blt, _ctx_k):\n'
-     + '        setattr(_static_blt, _ctx_k, getattr(make_ctx(), _ctx_k))\n'
-     + 'del _static_blt, _ctx_k\n'
+     'from .plugin_spec import PluginSpec, effective_phase\n',
+     'from .plugin_spec import PluginSpec, effective_phase\n'
      + _STATIC_IMPORTS + '  # 静态化：Nuitka 可见（动态发现 %d 插件，排除 field_probe）\n' % len(_PLUGINS),
      1),
-    # 静态化③：_discover_plugins 遍历已导入模块对象，属性注入等价 init_globals。
-    # 保留 SPEC(typed) 校验 / 重名检查 / depends_on 拓扑 / 能力校验 / hook 解析逐字不变。
+    # 静态化③：_discover_plugins 遍历已导入模块对象取 ns（C2 无注入符号）。
+    # onefile 下插件编进 exe、磁盘无 plugins/*.py，路径 import 不可用；改从顶层
+    # import 的模块对象取 vars(_mod)。保留 SPEC(typed) 校验 / 重名 / 拓扑 / hook 逐字不变。
     # 模块 tuple 与虚拟序号 tuple 均由 _PLUGINS 派生（序号＝主仓文件名前缀）。
     ("core/plugins.py",
      '    for fn in sorted(os.listdir(plugins_dir)):\n'
@@ -192,16 +186,18 @@ PATCH_RULES = (
      '            continue\n'
      '        path = os.path.join(plugins_dir, fn)\n'
      '        try:\n'
-     '            ns = runpy.run_path(path, init_globals=dict(injected))\n'
+     '            mod_spec = importlib.util.spec_from_file_location(\n'
+     '                "_wb_plugin_" + fn[:-3], path)\n'
+     '            module = importlib.util.module_from_spec(mod_spec)\n'
+     '            mod_spec.loader.exec_module(module)\n'
+     '            ns = vars(module)\n'
      '        except Exception as e:\n'
      '            log("plugin load ERROR %s: %s: %s" % (fn, type(e).__name__, e), tag="misc")\n'
      '            continue\n',
-     '    # 静态化：遍历顶层已 import 的插件模块对象，属性注入等价 init_globals。\n'
+     '    # 静态化：遍历顶层已 import 的插件模块对象取 ns（C2 无注入符号）。\n'
      '    # 文件名前缀已从落盘剥离，这里按 import 顺序补虚拟前缀喂给 _order_from_filename。\n'
      '    for _idx, _mod in enumerate(' + _STATIC_MOD_TUPLE + '):\n'
      '        fn = "%d_%s.py" % (' + _STATIC_ORDER_TUPLE + '[_idx], _mod.__name__.rsplit(".", 1)[-1])\n'
-     '        for _k, _v in injected.items():\n'
-     '            setattr(_mod, _k, _v)\n'
      '        ns = vars(_mod)\n',
      1),
     # 静态化④：去 onefile 下必然失败的磁盘 plugins/ 检查（模块已编进 exe）。

@@ -2,7 +2,7 @@
 
 > Windows 下 WorkBuddy 每日积分签到的独立后台常驻程序，不依赖客户端运行、不内置签到、不用自动化任务。
 
-- 版本 **v5.6.1** · 许可 **MIT** · 平台 Windows 10 / 11
+- 版本 **v5.6.2** · 许可 **MIT** · 平台 Windows 10 / 11
 - 接口字段语义、判据与取值见同目录 [`WorkBuddy接口字段速查表.md`](WorkBuddy接口字段速查表.md)，本文不重复。
 
 ---
@@ -47,7 +47,7 @@ host/
 ├─ wb-checkin-host.exe   ← 仅冻结 boot.py（内联入口与必需清单）
 ├─ boot.py               薄引导器：runpy 加载内联入口，缺文件退出 2
 ├─ tray_host.py          薄入口 → gui.bootstrap.main（起 GUI 与托盘线程）
-├─ payload.py            薄入口 → 转发 GUI 注入符号 → core.daemon.main
+├─ payload.py            composition root：构造 ctx → core.daemon.main(ctx)
 ├─ credential_store.py   凭据薄入口（re-export credential/ 包，可变全局动态代理）
 ├─ log_store.py          日志单一底座（追加 + 30 自然日裁剪）
 ├─ defaults.py           静态配置种子 DEFAULT_CONFIG + APP_* 产品标识
@@ -56,12 +56,12 @@ host/
 ├─ core/                 业务底座（按功能聚合 + 依赖分层，单向无环）
 │   ├─ log_store 底座 ← logging 日志语义 · notify 告警 · plugin_helpers 插件公共 helper
 │   ├─ config 配置读写/开关 ← schedule 调度时点 · token 令牌到期（均从 defaults 派生）
-│   ├─ plugin_spec 类型化 SPEC + make_ctx 能力单一源；plugins 发现/校验/拓扑 → PLUGIN_GRAPH
+│   ├─ plugin_spec 类型化 SPEC + make_ctx 能力单一源（ctx 参数下传）；plugins 发现/校验/拓扑 → PLUGIN_GRAPH
 │   ├─ orchestrator phase 状态机 guard→probe→identity→primary→[401 force]→hooks→settle/normal
 │   │  probe=field_probe 采样阶段，先于所有写插件，避免回参被提前改写
 │   └─ http 请求 · daemon 主循环薄委托
 ├─ gui/                  GUI 层（单向无环：state/win32 → settings/log_view/search/tray → layout → bootstrap）
-├─ plugins/              业务插件（各模块 SPEC 自声明 + depends_on 偏序 + 能力校验；底座能力由 make_ctx 注入）
+├─ plugins/              业务插件（各模块 SPEC 自声明 + depends_on 偏序 + 能力校验；底座能力经参数 ctx 取得）
 │   └─ renewal(续期) / field_probe(字段采样·probe) / checkin(签到) / growth(激活+补登兑换) / buddy_box(开盲盒)
 ├─ tests/                机检套件（unittest，随版本增补）
 ├─ state/runtime.json    运行时覆盖层（不入库）

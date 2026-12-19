@@ -4,6 +4,15 @@
 
 ---
 
+## v5.6.2（2026-12-19）
+
+**插件底座 ctx 纯依赖注入（消除 runpy 与散符号，治本彻底版）**
+
+- **C2 全链改造**：插件底座从「runpy 动态注入 17 散符号」改为「标准 Python import + ctx 作为参数逐层传入、无全局单例」。`payload.main()` 为唯一 ctx 构造点（composition root），经 `daemon.main(ctx)` → `orchestrator._run(ctx, trigger)` → 6 类插件入口 → 约 20 个内部 helper 全链显式传参；插件函数体统一经 `ctx.log` / `ctx.get` 等取能力，来源显式、类型可追。`_plugin_injected` 退役，`trigger ->` 恰 5 处留痕、SPEC typed 契约、拓扑/能力校验、force 单一实现、`_do_verify` 单一真源、告警文案表语义全部不变。
+- **托盘与唤醒符号**：托盘三符号由 payload.main() 从 globals 读入 ctx（动态版 runpy init_globals / 静态版 patch① setattr 两版时序统一）；`_cfg_wake` 作为 daemon 唤醒脉冲并入 make_ctx（17→18 字段），消除 daemon 的 `globals()` 读取。插件内托盘 5 处行为不变、不重复弹。
+- **静态化补丁**：分享版补丁② builtins 预热（顶层 `note=make_note()` 遗留补偿）删除、保留 `_STATIC_IMPORTS` 供 Nuitka 静态可见；补丁③改从顶层 import 的模块对象取 ns（onefile 下无磁盘插件文件，路径 import 不可用）；`note` 惰性化（顶层 `note=None` + 首次使用时 `ctx.make_note()`），测试 setUp 重置隔离。
+- **验证**：基线 183 → 全量 186 用例 OK（新增 `test_ctx_purity` 3 条：入口首参 ctx / 插件体无裸底座符号 / note 惰性隔离）；`-W error::ResourceWarning` 零告警、compileall、`git diff --check`、daemon.log 零污染、AST 红线机检全绿；分享版按新源码重建（版本真源 `defaults.APP_VERSION` v5.6.1 → v5.6.2）。
+
 ## v5.6.1（2026-12-19）
 
 **补跑结果码二次分派 + 凭证对齐 + 测试卫生（自评 F1/F2/F4 治本收口）**
