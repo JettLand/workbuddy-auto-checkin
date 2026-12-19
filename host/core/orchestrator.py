@@ -98,6 +98,7 @@ def _collect(graph):
 def _run(trigger):
     """v4.0.0 phase 状态机：guard → identity → primary → [401 force] → 分派 → normal。"""
     global _RENEW_FAILED_ALERTED
+    log("trigger -> %s" % trigger, tag="sched")  # 派工行前置：异常轮亦留触发源
     try:
         cfg = _read_cfg()
         _RENEW_FAILED_ALERTED = False  # 每轮重置去重，允许跨轮/跨天再次提醒
@@ -132,6 +133,7 @@ def _run(trigger):
         except Exception as e:
             log("identity 读取失败：%s: %s" % (type(e).__name__, e), tag="cred")
             _identity_failed_alert()
+            log("trigger -> identity_unavailable", tag="sched")
             return
 
         # phase=primary：签到主节点，消费 result（函数体零改动，语义原样上抛）
@@ -139,7 +141,6 @@ def _run(trigger):
         pfn, psw = primary_tick if primary_tick else (None, None)
         if pfn and _switch_on(cfg, psw):
             result = pfn(cfg, identity)
-        log("%s trigger -> %s" % (trigger, result), tag="sched")
 
         # 401 回跳：token_invalid 且前置未成功换发 → 内置动作 force 一次
         h401 = hooks.get("token_invalid")
@@ -161,6 +162,7 @@ def _run(trigger):
                 except Exception as e:
                     log("identity 重取失败：%s: %s" % (type(e).__name__, e), tag="cred")
                     _identity_failed_alert()
+                    log("trigger -> identity_unavailable (post-force)", tag="sched")
                     return
                 if pfn and _switch_on(cfg, psw):
                     result = pfn(cfg, identity)  # 重跑签到一次
@@ -175,6 +177,7 @@ def _run(trigger):
                 _note_outcome("token_invalid",
                               "登录令牌在服务端已失效，今日签到未发出。"
                               "请人工介入刷新登录态后重启本程序。", "consec invalid")
+            log("trigger -> token_invalid", tag="sched")
             return
         hook = hooks.get(result)
         if hook and hook[1] == "plugin":
@@ -203,6 +206,7 @@ def _run(trigger):
             for fn, sw in phase_ticks.get(phase, []):
                 if _switch_on(cfg, sw):
                     fn(cfg)
+        log("trigger -> %s" % result, tag="sched")  # 收尾行：本轮走完
     except Exception as e:
         log("%s trigger ERROR %s: %s" % (trigger, type(e).__name__, e), tag="sched")
 

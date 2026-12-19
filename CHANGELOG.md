@@ -4,6 +4,15 @@
 
 ---
 
+## v5.5.1（2026-12-19）
+
+**派工/收尾日志职责重构：trigger 记号归一 + 早退留痕（行为变更，非破坏性）**
+
+- **缘起**：阁主指出原 `[sched] startup trigger -> already` 语义错位——`already` 是签到插件返回值却被编排层复述，且该行打在 primary tick 之后、其后仍有 401 回跳/hook 分派/五个插件，既不证明"一轮走完"也不稳定代表最终结论；派工时刻无日志、三条早退出口（尤其 `token_invalid`）可完全无痕，与"意外关闭无痕可查"诉求冲突。裁定：派工行 `trigger -> startup/schedule`、收尾行 `trigger -> already`、早退留痕、编排层不再复述签到返回值、职责清理级重构不做函数拆分。
+- **修法**：`_run` 入口 `try` 前插 `log("trigger -> %s" % trigger, tag="sched")`（异常轮亦留派工记录）；删原 primary 后即时结果行；三条早退出口各补 `trigger -> identity_unavailable` / `trigger -> identity_unavailable (post-force)` / `trigger -> token_invalid`；`for phase in ("settle","normal")` 循环后插 `log("trigger -> %s" % result, tag="sched")` 作收尾。记号取值分两集合（派工集 `{startup,schedule}`、收尾集含 ok/already/error/token_invalid/identity_unavailable/inactive/None），无交集；`trigger guard ->` / `trigger guard(force) ->` / `trigger rerun ->` / `trigger ERROR` 四行保留原名。
+- **插件损坏实测护栏（追加诉求）**：新增 `test_plugin_failure.py` 固化三类损坏的真实反应——加载期 runpy 失败记 `plugin load ERROR` 并跳过坏节点、保留好节点；运行期 primary/normal tick 抛异常记 `trigger ERROR` 并中断本轮（派工行前置仍留痕、无收尾行）；全程 mock、`daemon.log` 零污染。探针另发现 `_plugin_config_alert`（`plugins.py`）引用未初始化的 `_PLUGIN_CONFIG_ALERTED`，配置错误路径（重名/环/能力缺失）会抛 `NameError` 崩溃——属既存潜伏缺陷，与本轮职责无关，不修、不固化为测试预期，另案单列。
+- **验证**：`test_dispatch_log` 6 条（调用点恰 5 处、派工在 try 前、原即时行消失、保留项不改名、三早退留痕、两集合不交）+ `test_plugin_failure` 3 条全绿；模块化/构筑/行为全套绿；`daemon.log` 前后哈希一致；git diff --check 干净。测试总数 113 → 122。
+
 ## v5.5.0（2026-12-19）
 
 **日志标签治本重构 + 令牌读取失败弹窗 + 已签到跳过日志（行为变更）**
