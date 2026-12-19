@@ -143,8 +143,8 @@ IDI_APPLICATION = 32512
 LR_DEFAULTCOLOR = 0
 SM_CXSMICON = 49
 SM_CYSMICON = 50
-GUI_W = 760
-GUI_H = 480
+GUI_W = 1024
+GUI_H = 640  # 严格 16:10（1024/640=16/10），生产力窗口比例，放大以容纳首启完整信息
 GUI_TIMER_ID = 1
 GUI_TIMER_MS = 2000      # 静默轮询周期（无日志写入时省唤醒）
 GUI_TIMER_FAST_MS = 250  # 活跃轮询周期（本轮有新增时逐条呈现）

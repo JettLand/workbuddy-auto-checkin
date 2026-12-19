@@ -2,7 +2,7 @@
 
 > Windows 下 WorkBuddy 每日积分签到的独立后台常驻程序，不依赖客户端运行、不内置签到、不用自动化任务。
 
-- 版本 **v5.5.1** · 许可 **MIT** · 平台 Windows 10 / 11
+- 版本 **v5.5.4** · 许可 **MIT** · 平台 Windows 10 / 11
 - 接口字段语义、判据与取值见同目录 [`WorkBuddy接口字段速查表.md`](WorkBuddy接口字段速查表.md)，本文不重复。
 
 ---
@@ -34,7 +34,7 @@ doctor 的检测项内联于 `host/doctor.py`（`CHECKS` 列表），串行只�
 
 ## 配置
 
-配置两层：`host/defaults.py` 的 `DEFAULT_CONFIG`（唯一静态种子，入库，不可派生）→ `host/state/runtime.json`（运行时覆盖层，不入库，存图灵盾发现缓存与设置页写回）。读时种子起步、runtime 同名键覆盖；runtime 损坏/缺失自动跳过。所有写回一律进 runtime，绝不改静态种子。运行时派生键（`turing_addon_dir` / `turing_product_version` / `autostart_background`）不入种子。
+配置两层：`host/defaults.py` 的 `DEFAULT_CONFIG`（唯一静态种子，入库，不可派生）→ `host/state/runtime.json`（运行时覆盖层，不入库，存图灵盾发现缓存与设置页写回）。读时种子起步、runtime 同名键覆盖。**缺失**（首次运行）静默用种子；**损坏**（存在但 JSON 解析失败或结构非对象）自动自愈：原文件原子改名备份为 `runtime.json.corrupt` 留存现场，复用缺失态原子写重建空 `{}`，种子在内存兜底，并以 `[config]` 日志 + 托盘弹窗告警（进程内仅告警一次）。重建失败仍以种子兜底、不中断签到。所有写回一律进 runtime，绝不改静态种子。运行时派生键（`turing_addon_dir` / `turing_product_version` / `autostart_background`）不入种子。
 
 覆盖层路径可用 `WB_CHECKIN_RUNTIME` 覆盖（默认 `host/state/runtime.json`）；接口基址可用 `WB_CHECKIN_API_BASE` 覆盖（最高优先，供无持久化文件场景在端点漂移时免发版切换，日志只记 host）；图灵扩展目录 `WB_CHECKIN_TURING_ADDON`、图灵 node 路径 `WB_CHECKIN_NODE`、密钥缓存 `WB_CHECKIN_KEYCACHE`、凭据主目录 `WB_CHECKIN_LOCALAPPDATA`（派生旧版凭据路径，优先于系统 `LOCALAPPDATA`）亦可覆盖。登录态文件默认按客户端双路径仲裁：新路径 `<WORKBUDDY_CONFIG_DIR 或 ~/.workbuddy>/auth/workbuddy-desktop.info`（有文件态或 `.migrated`/`.logged-out` 标记则优先），否则回退旧版 `LOCALAPPDATA` 路径；可用 `WB_CHECKIN_AUTH_FILE` 直接指定完整路径（最高优先），`WORKBUDDY_CONFIG_DIR` 强制新路径基准。令牌不落盘，落盘仅经 DPAPI 加密的 32 字节派生密钥。全部覆盖项可用 `python host/doctor.py` 的 `env` 项查看。
 
