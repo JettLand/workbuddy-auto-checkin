@@ -31,7 +31,7 @@ class TestShareBuild(unittest.TestCase):
         cls.b = _load_builder()
 
     def test_T1_白名单精确性(self):
-        """独立 golden-master：5 顶层 + core 12 + gui 9 + credential 5 + plugins 4 = 35。
+        """独立 golden-master：5 顶层 + core 13 + gui 9 + credential 5 + plugins 4 = 36。
 
         期望集刻意硬编码、不引用 build.PY_FILES——否则与被测对象同源、变自证假绿。
         """
@@ -40,7 +40,8 @@ class TestShareBuild(unittest.TestCase):
             "tray_host.py", "payload.py", "log_store.py", "credential_store.py", "defaults.py",
             *("core/" + n for n in ("__init__.py", "config.py", "http.py", "logging.py",
                                     "notify.py", "schedule.py", "token.py", "plugin_helpers.py",
-                                    "daemon.py", "orchestrator.py", "plugins.py", "plugin_spec.py")),
+                                    "daemon.py", "orchestrator.py", "plugins.py", "plugin_spec.py",
+                                    "selftest.py")),
             *("gui/" + n for n in ("__init__.py", "state.py", "win32.py", "settings.py",
                                    "log_view.py", "search.py", "tray.py", "layout.py", "bootstrap.py")),
             *("credential/" + n for n in ("__init__.py", "base.py", "crypto.py", "scan.py", "store.py")),
@@ -48,7 +49,7 @@ class TestShareBuild(unittest.TestCase):
             "plugins/04_growth.py", "plugins/05_buddy_box.py",
         }
         self.assertEqual(py, expect, "白名单与期望不符（多/少文件？）")
-        self.assertEqual(len(py), 35, "白名单总数应为 35")
+        self.assertEqual(len(py), 36, "白名单总数应为 36")
 
     def test_T1b_插件动态发现(self):
         """_discover_plugins 排除 field_probe、纳入 buddy_box、按序号升序。"""
@@ -129,6 +130,20 @@ class TestShareBuild(unittest.TestCase):
         self.assertEqual(len(rules), 1, "settings 应有且仅有一条 patch 规则")
         self.assertIn("getattr(sys, \"frozen\"", rules[0])
         self.assertIn("sys.executable", rules[0])
+
+    def test_T7_分享版剔除host_log(self):
+        """分享版 _host_log 须 patch 成 no-op（无消费者），源码版写入不受影响。"""
+        rules = [(old, new) for name, old, new, _ in self.b.PATCH_RULES
+                 if name == "gui/win32.py" and 'append("host"' in old]
+        self.assertEqual(len(rules), 1, "应有且仅有一条 host 日志剔除规则")
+        old, new = rules[0]
+        self.assertNotIn('append("host"', new, "patch 后不得再写 host.log")
+        self.assertIn("def _host_log(msg):", new, "须保留符号（调用点依赖导入）")
+        self.assertIn("pass", new, "替换体应为 no-op")
+        # 源码真源不受影响（T4 已验锚点命中，此处补语义：仍有实际写入）
+        with open(os.path.join(HOST, "gui", "win32.py"), "r", encoding="utf-8") as f:
+            src = f.read()
+        self.assertIn('log_store.append("host", msg)', src, "源码版应保留 GUI 诊断日志")
 
     def test_T6_伪装的静态化链(self):
         """在临时目录构造最小 repo，跑 sync+patch，验证 runpy 清零与入口生成。"""

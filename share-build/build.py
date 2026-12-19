@@ -80,10 +80,11 @@ _STATIC_ORDER_TUPLE = "(" + ", ".join(str(o) for o, _, _ in _PLUGINS) + ")"
 PY_FILES = (
     # 顶层 5（boot.py 由 secure_boot 替代、build.py 为开发期工具，均不入）
     "tray_host.py", "payload.py", "log_store.py", "credential_store.py", "defaults.py",
-    # core/ 12（含非空 __init__.py；notify/schedule/token/plugin_helpers 为分层后新增）
+    # core/ 13（含非空 __init__.py；notify/schedule/token/plugin_helpers/selftest 为分层后新增）
     "core/__init__.py", "core/config.py", "core/http.py", "core/logging.py",
     "core/notify.py", "core/schedule.py", "core/token.py", "core/plugin_helpers.py",
     "core/daemon.py", "core/orchestrator.py", "core/plugins.py", "core/plugin_spec.py",
+    "core/selftest.py",
     # gui/ 9（含非空 __init__.py）
     "gui/__init__.py", "gui/state.py", "gui/win32.py", "gui/settings.py",
     "gui/log_view.py", "gui/search.py", "gui/tray.py", "gui/layout.py", "gui/bootstrap.py",
@@ -258,6 +259,18 @@ PATCH_RULES = (
      '    # 静态化：Nuitka 不设 sys.frozen，统一以 exe 所在目录为准。\n'
      '    return (os.environ.get("WB_SECURE_BASE")\n'
      '            or os.path.dirname(os.path.abspath(sys.argv[0])))',
+     1),
+    # 用户侧收敛：分享版剔除 host.log（GUI 诊断通道无任何消费者——日志面板只读 daemon.log）。
+    # 保留 _host_log 符号（近 30 处 from .win32 import 依赖），仅掏空写入动作。
+    ("gui/win32.py",
+     'def _host_log(msg):\n'
+     '    try:\n'
+     '        log_store.append("host", msg)\n'
+     '    except Exception:\n'
+     '        pass\n',
+     'def _host_log(msg):\n'
+     '    # 分享版剔除 host.log：纯 GUI 诊断通道，无消费者（日志面板只读 daemon.log）。\n'
+     '    pass\n',
      1),
     # 路径基准⑥：gui/settings.py 的 _autostart_cmd()（开机自启动命令）。
     # 原逻辑靠 sys.frozen 判冻结态：Nuitka 不设该标志→误走源码态分支，把

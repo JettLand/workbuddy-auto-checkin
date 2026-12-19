@@ -404,7 +404,7 @@ class TestModularity(unittest.TestCase):
         # 分包存在且按各自真源列出对应 .py；不 import 任何模块（静态可判定）
         for pkg, declared in (("core", ["logging", "notify", "http", "config",
                                         "schedule", "token", "plugin_helpers",
-                                        "plugins", "orchestrator", "daemon"]),
+                                        "plugins", "orchestrator", "daemon", "selftest"]),
                               ("credential", ["base", "crypto", "scan", "store"]),
                               ("gui", ["state", "win32", "settings", "log_view",
                                        "search", "tray", "layout", "bootstrap"])):

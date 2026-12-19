@@ -7,11 +7,13 @@ import time
 from .logging import log
 from .config import _read_cfg, _schedule_from_cfg, next_run_at
 from .orchestrator import _run
+from . import selftest
 
 SLEEP_SLICE_S = 60
 
 def main():
     log("daemon started", tag="sched")
+    selftest.run_once()
     _run("startup")
     while True:
         cfg = _read_cfg()

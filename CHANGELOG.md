@@ -4,6 +4,19 @@
 
 ---
 
+## v5.5.5（2026-12-19）
+
+**新增首启功能完整性自检（运行期 POST 机制）**
+
+- **缘起**：插件侧已有完备自检，基建侧缺运行期统一自检——`boot.py` 只查文件存在、`doctor.py` 需手动离线运行、静态机检不进生产。阁主批复新增核心模块统一执行。
+- **修法**：新增 `core/selftest.py`，检查函数单一定义按用途分两组——`USER_CHECKS`（凭据/令牌/插件，面向普通用户，回答「能不能正常签到」）供 `daemon.main()` 在 `_run("startup")` 前调用一次；`DEV_CHECKS`（版本/配置/日志/env，开发排障诊断）仅供离线 `doctor.py` 复用。两组共享同一 `CHECKS` 真源，doctor 仍输出七行、诊断能力不削弱。
+- **输出策略**（阁主裁定）：全 OK 仅一条汇总行 `done: 3 项自检通过`；仅 WARN 亦一条汇总（WARN 不展开、不弹窗）；有 FAIL 才输出 FAIL 项细则 + 汇总并弹窗强提醒。tag 为 `[selftest]`，msg 不自带前缀（防重复）。
+- **真源分工**：检查项清单静态编码（供 doctor 复用），每项状态即时从 defaults/core.config/log_store/core.token/core.plugins/credential_store/os.environ 拉取，不缓存副本。
+- **分享版**：`build.py` 白名单 core 12 → 13，`test_share_build.test_T1` 期望集同步 35 → 36，13 条 patch 锚点全命中。
+- **剔除 host.log**（阁主裁定）：GUI 日志面板只读 daemon.log，host.log 是无人消费的 GUI 诊断通道。构筑期新增 patch 把 `gui/win32.py` 的 `_host_log()` 掏空为 no-op（保留符号，近 30 处调用点依赖导入），分享版不再产出该文件；源码版保留诊断日志供开发排障。新增 `test_T7` 护栏守剔除与符号保留。
+- **验证**：新增 `test_selftest.py` 18 条 + R11 同步；全量测试绿、R15/R16 版本同步 OK、doctor 实跑 7 行退出码 0、`CHECKS is selftest.CHECKS`、diff 干净、daemon.log 零污染。
+- **边界**：README 不写易漂移具体参数（沿 v5.5.4 裁定）。
+
 ## v5.5.4（2026-12-19）
 
 **主窗口比例改为 16:10（1024×640，用户可见变更）**
