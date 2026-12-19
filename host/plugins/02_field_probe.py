@@ -113,7 +113,7 @@ def _load_baselines():
         pass
 
 
-def _snap(name, code, text):
+def _snap(ctx, name, code, text):
     """单接口回参快照：只写白名单字段，全文数组与 UI 素材不落盘。"""
     global _BASELINES_LOADED
     if code != 200:
@@ -145,7 +145,7 @@ def _snap(name, code, text):
         if added:
             log_store.append(_LOG, "%s NEW KEYS: %s" % (name, ",".join(added)))
             # 同步提醒到运行日志（daemon.log，GUI 实时可见），tag=probe 防掉 misc。
-            log("字段探测：接口 %s 发现服务端新增字段 %s" % (
+            ctx.log("字段探测：接口 %s 发现服务端新增字段 %s" % (
                 name, "、".join(added)), tag="probe")
         if paths != known:
             _KNOWN_KEYS[name] = paths
@@ -173,7 +173,7 @@ def _read_last_sample():
         return None
 
 
-def _field_probe_tick(cfg):
+def _field_probe_tick(ctx, cfg):
     """同日间隔≥6 小时、跨日立即采样（跨进程）：streak 采配对三字段、status 采触发周期／赛季／口径待观察字段，heatmap 与 checkin-status 仅做新键名监控。"""
     now = datetime.datetime.now()
     last = _read_last_sample()
@@ -191,11 +191,11 @@ def _field_probe_tick(cfg):
     headers = cfg.get("auth_headers")
     # sample begin 行自带 ISO 时间戳，既是日志也是上次采样时间的唯一记录
     log_store.append(_LOG, "=== sample begin %s ===" % now.isoformat(timespec="seconds"))
-    code, text = get(base + "/activity/growth/streak", token, uid, domain, headers)
-    _snap("streak", code, text)
-    code, text = get(base + "/activity/growth/heatmap", token, uid, domain, headers)
-    _snap("heatmap", code, text)
+    code, text = ctx.get(base + "/activity/growth/streak", token, uid, domain, headers)
+    _snap(ctx, "streak", code, text)
+    code, text = ctx.get(base + "/activity/growth/heatmap", token, uid, domain, headers)
+    _snap(ctx, "heatmap", code, text)
     for path in cfg.get("checkin_status_paths", []):
-        code, text = post(base + path, token, uid, domain, headers)
-        _snap(path, code, text)
+        code, text = ctx.post(base + path, token, uid, domain, headers)
+        _snap(ctx, path, code, text)
     log_store.append(_LOG, "=== sample end ===")

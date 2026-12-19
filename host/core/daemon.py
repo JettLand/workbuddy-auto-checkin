@@ -11,10 +11,10 @@ from . import selftest
 
 SLEEP_SLICE_S = 60
 
-def main():
+def main(ctx):
     log("daemon started", tag="sched")
     selftest.run_once()
-    _run("startup")
+    _run(ctx, "startup")
     while True:
         cfg = _read_cfg()
         target = next_run_at(cfg)
@@ -26,7 +26,7 @@ def main():
             # 设置页保存后 GUI 置 cfg_wake 脉冲：立即重读配置重排时点；
             # 无注入（单独跑 payload.py）时退回定时 sleep。wait 返回后清脉冲，
             # 避免下一次 wait 立即返回造成忙循环。
-            wake = globals().get("_cfg_wake")
+            wake = ctx._cfg_wake
             timeout = min(remaining, SLEEP_SLICE_S)
             if wake is None:
                 time.sleep(timeout)
@@ -46,6 +46,6 @@ def main():
                 log("next run at " + target.strftime("%Y-%m-%d %H:%M:%S"), tag="sched")
                 continue
             cfg = new_cfg
-        _run("schedule")
+        _run(ctx, "schedule")
 
 __all__ = ["main"]

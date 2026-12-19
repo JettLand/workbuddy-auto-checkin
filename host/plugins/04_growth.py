@@ -1,9 +1,8 @@
 # -*- coding: utf-8 -*-
 """连登奖励兑换 + 连登断档补登 + 拟真激活 + 补登↔兑换收敛循环（v3.19.0 调度收敛）。
 
-外置模块：由 payload.py 经 runpy.run_path(init_globals=...) 加载一次。
-底座（log/_alert/get/post/_resp_data/_save_config/_parse_hhmm/SCHEDULE/
-_tray_balloon）由 payload 注入，本模块不 import payload（避免循环）。
+由 core.plugins 按路径 import 加载；底座能力（ctx.log/ctx.get/
+ctx.post 等）经参数 ctx 取得（C2），本模块不 import payload（避免循环）。
 """
 from core.plugin_spec import PluginSpec
 
@@ -42,7 +41,15 @@ _ACTIVATION_FETCH_RETRIES = 3  # 接口失败重试次数（首试+3=最多4次�
 _ACTIVATION_FETCH_WAIT = 30
 _ACTIVATION_REPORT_BACKOFF = 3  # 上报未达标后退避秒数；复用原 rid/mid 补发（拟真：撞限流等一下重试同一事件）
 
-note = make_note()  # 插件私有去重实例（工厂由 make_ctx 注入，独立闭包）
+note = None  # 插件私有去重实例（惰性：首次使用时由参数 ctx.make_note() 构造）
+
+
+def _get_note(ctx):
+    """惰性取私有 note 实例；工厂来自参数 ctx，模块级缓存（业务状态非底座能力）。"""
+    global note
+    if note is None:
+        note = ctx.make_note()
+    return note
 
 
 def _model_rate(credits):
@@ -85,19 +92,19 @@ def _norm_models(models):
     return json.dumps(items, ensure_ascii=False, sort_keys=True)
 
 
-def _cache_models(cfg, candidates):
+def _cache_models(ctx, cfg, candidates):
     """仅在候选列表变化时写 runtime.json 缓存并刷新 batch_updated_at；相同则整对象跳过。"""
     old = cfg.get(_ACTIVATION_CACHE_KEY) or {}
     if isinstance(old, dict) and _norm_models(old.get("models")) == _norm_models(candidates):
         return False
-    _save_config({_ACTIVATION_CACHE_KEY: {
+    ctx._save_config({_ACTIVATION_CACHE_KEY: {
         "models": list(candidates or []),
         "batch_updated_at": int(datetime.datetime.now().timestamp() * 1000),
     }})
     return True
 
 
-def _pick_activation_model(cfg, token, uid, domain, headers):
+def _pick_activation_model(ctx, cfg, token, uid, domain, headers):
     """动态选激活模型：拉 models 接口 → 写缓存 → 失败重试 → 全败读缓存兜底。
 
     返回 (model_id, model_name, from_cache)。
@@ -110,20 +117,20 @@ def _pick_activation_model(cfg, token, uid, domain, headers):
         if attempt:
             time.sleep(_ACTIVATION_FETCH_WAIT)
         try:
-            code, text = get(path, token, uid, domain, headers)
+            code, text = ctx.get(path, token, uid, domain, headers)
             data = (json.loads(text) or {}).get("data") or {} if code == 200 else {}
             cli = next((a for a in (data.get("agents") or [])
                         if a.get("name") == "cli"), {})
             candidates = _model_pool(data.get("models"),
                                      set(cli.get("models") or []))
         except Exception as e:
-            log("activation models fetch ERROR %s: %s" % (type(e).__name__, e), tag="activation")
+            ctx.log("activation models fetch ERROR %s: %s" % (type(e).__name__, e), tag="activation")
             candidates = []
         if candidates:
             break
     chosen = _choose_lowest_model(candidates)
     if chosen:
-        _cache_models(cfg, candidates)
+        _cache_models(ctx, cfg, candidates)
         return chosen[0], chosen[1], False
 
     # 全败 → 读缓存兜底（缓存内即候选池，无需再过滤 allowed）
@@ -131,12 +138,12 @@ def _pick_activation_model(cfg, token, uid, domain, headers):
     cached_models = cached.get("models") if isinstance(cached, dict) else None
     chosen = _choose_lowest_model(cached_models)
     if chosen:
-        log("activation 用缓存模型兜底: %s" % chosen[0], tag="activation")
+        ctx.log("activation 用缓存模型兜底: %s" % chosen[0], tag="activation")
         return chosen[0], chosen[1], True
     return None, None, False
 
 
-def _activity_fetch(cfg, token, uid, domain, paths, timeout=15, full=False):
+def _activity_fetch(ctx, cfg, token, uid, domain, paths, timeout=15, full=False):
     """遍历候选路径取 heatmap 数据。
 
     返回 (kind, data)：kind='ok' 拿到数据；'auth' 令牌/网络错；
@@ -148,10 +155,10 @@ def _activity_fetch(cfg, token, uid, domain, paths, timeout=15, full=False):
     base = cfg["api_base"].rstrip("/")
     headers = cfg.get("auth_headers")
     for path in paths:
-        code, text = get(base + path, token, uid, domain, headers, timeout,
+        code, text = ctx.get(base + path, token, uid, domain, headers, timeout,
                          retries=2, backoff=0.5)
         if code == 200:
-            d = _resp_data(text)
+            d = ctx._resp_data(text)
             if full:
                 if isinstance(d, dict) and ("cells" in d or "today" in d):
                     return "ok", d
@@ -185,7 +192,7 @@ def _score_gain_text(s0, s1):
     return "活跃分 %s→%s（%s）" % (s0, s1, sign)
 
 
-def _streak_fetch(cfg, identity):
+def _streak_fetch(ctx, cfg, identity):
     """GET 连登状态 streak，返回 (code, data)。
 
     供 _redeem_attempt（兑换状态）与 _makeup_tick（补登卡/已补日期）共用，
@@ -195,9 +202,9 @@ def _streak_fetch(cfg, identity):
     token, uid, domain = identity
     base = cfg["api_base"].rstrip("/")
     headers = cfg.get("auth_headers")
-    code, text = get(base + "/activity/growth/streak",
+    code, text = ctx.get(base + "/activity/growth/streak",
                      token, uid, domain, headers)
-    return code, (_resp_data(text) if code == 200 else None)
+    return code, (ctx._resp_data(text) if code == 200 else None)
 
 
 def _next_tier_remaining_days(sdata):
@@ -212,7 +219,7 @@ def _next_tier_remaining_days(sdata):
     return rem if isinstance(rem, int) and not isinstance(rem, bool) and rem > 0 else None
 
 
-def _redeem_attempt(identity, cfg):
+def _redeem_attempt(ctx, identity, cfg):
     """查询连登状态并兑换 available 档位，返回 success/pending/error。
 
     pending＝等待对话点亮（locked 或 POST 403），不消耗失败次数；
@@ -222,7 +229,7 @@ def _redeem_attempt(identity, cfg):
     _granted = 0  # 兑换成功档数（收敛判据；early-return 前已定义）
     base = cfg["api_base"].rstrip("/")
     headers = cfg.get("auth_headers")  # 不带 X-Device-Token（红线 4）
-    code, sdata = _streak_fetch(cfg, identity)
+    code, sdata = _streak_fetch(ctx, cfg, identity)
     if code == 200:
         rs = (sdata.get("redemption_status") or {}) if isinstance(sdata, dict) else {}
         tiers = rs.get("tiers")
@@ -231,16 +238,16 @@ def _redeem_attempt(identity, cfg):
         if (not isinstance(tiers, list) or not tiers
                 or not any(v in ("available", "claimed", "locked")
                            for v in statuses.values())):
-            log("redeem status unavailable（字段缺失）", tag="redeem")
+            ctx.log("redeem status unavailable（字段缺失）", tag="redeem")
             return "error", _granted
-        log("redeem status: 7d=%s 14d=%s 28d=%s" % (
+        ctx.log("redeem status: 7d=%s 14d=%s 28d=%s" % (
             statuses["tier_7d_status"], statuses["tier_14d_status"],
             statuses["tier_28d_status"]), tag="redeem")
     elif code in (401, 403) or code == 0:
-        log("redeem status skipped（令牌/网络，code=%s）" % code, tag="redeem")
+        ctx.log("redeem status skipped（令牌/网络，code=%s）" % code, tag="redeem")
         return "error", _granted
     else:
-        log("redeem status unavailable (HTTP %s)" % code, tag="redeem")
+        ctx.log("redeem status unavailable (HTTP %s)" % code, tag="redeem")
         return "error", _granted
 
     any_success = False
@@ -255,34 +262,34 @@ def _redeem_attempt(identity, cfg):
         if status == "available":
             body = json.dumps({
                 "tier": tier,
-                "client_token": "u-" + new_client_token(),
+                "client_token": "u-" + ctx.new_client_token(),
             }).encode("utf-8")
-            rcode, rtext = post(base + "/activity/growth/redeem",
+            rcode, rtext = ctx.post(base + "/activity/growth/redeem",
                                 token, uid, domain, headers, body=body)
             if rcode == 200:
                 try:
                     d = json.loads(rtext) or {}
                     if d.get("code") == 0:
                         data = d.get("data") or {}
-                        log("【连登奖励兑换成功】%s 天档：积分 +%s、能量 +%s、补登卡 +%s、机会 +%s"
+                        ctx.log("【连登奖励兑换成功】%s 天档：积分 +%s、能量 +%s、补登卡 +%s、机会 +%s"
                             % (tier, data.get("credit_granted"),
                                data.get("energy_granted"),
                                data.get("cards_granted"),
                                data.get("chances_granted")), tag="redeem")
-                        log("redeem %s RAW: %s" % (tier, rtext), tag="redeem")
+                        ctx.log("redeem %s RAW: %s" % (tier, rtext), tag="redeem")
                         any_success = True
                         _granted += 1
                         continue
                 except Exception:
                     pass
-                log("redeem %s POST 200 但 code!=0" % tier, tag="redeem")
+                ctx.log("redeem %s POST 200 但 code!=0" % tier, tag="redeem")
                 return "error", _granted
             if rcode == 403:
                 any_pending = True  # 天数不足＝等待点亮，与 locked 同类
                 continue
             if rcode == 409:
                 continue  # 已兑换，业务常态
-            log("redeem %s POST 失败（code=%s）" % (tier, rcode), tag="redeem")
+            ctx.log("redeem %s POST 失败（code=%s）" % (tier, rcode), tag="redeem")
             return "error", _granted
         if status == "locked":
             any_pending = True
@@ -292,9 +299,9 @@ def _redeem_attempt(identity, cfg):
         # 距下一档天数直读服务端已核实的 next_tier_remaining；取不到降级原文案。
         rem = _next_tier_remaining_days(sdata)
         if rem is not None:
-            log("redeem pending（连登天数不足，距下一档还差 %s 天）" % rem, tag="redeem")
+            ctx.log("redeem pending（连登天数不足，距下一档还差 %s 天）" % rem, tag="redeem")
         else:
-            log("redeem pending（连登天数不足）", tag="redeem")
+            ctx.log("redeem pending（连登天数不足）", tag="redeem")
         return "pending", _granted
     return "success", _granted  # 全部 claimed（历史已领）
 
@@ -386,7 +393,7 @@ def _makeup_candidates(streak_body, heatmap_body):
     return candidates
 
 
-def _makeup_tick(cfg):
+def _makeup_tick(ctx, cfg):
     """连登断档自动补登机会点：复用 heatmap/streak GET，一轮补完当月断档、写不重试。
 
     纯计算交 _makeup_candidates；网络/状态/写护栏全在本层。任何结构异常
@@ -402,38 +409,38 @@ def _makeup_tick(cfg):
         _MAKEUP_DONE_DATE = None
         _MAKEUP_LAST_DATE = today
     if _MAKEUP_DAILY_LIMIT and _MAKEUP_DONE_DATE == today:
-        note("makeup", "skipped", "无需补登", by_detail=True)
+        _get_note(ctx)("makeup", "skipped", "无需补登", by_detail=True)
         return 0
     try:
         identity = credential_store.get_identity()
     except Exception as e:
-        log("makeup identity ERROR %s: %s" % (type(e).__name__, e), tag="makeup")
+        ctx.log("makeup identity ERROR %s: %s" % (type(e).__name__, e), tag="makeup")
         return 0
-    code, sdata = _streak_fetch(cfg, identity)
+    code, sdata = _streak_fetch(ctx, cfg, identity)
     if code in (401, 403) or code == 0:
-        note("makeup", "skipped", "令牌/网络异常", by_detail=True)
+        _get_note(ctx)("makeup", "skipped", "令牌/网络异常", by_detail=True)
         return 0
     if code != 200 or not isinstance(sdata, dict):
-        note("makeup", "skipped", "连登状态异常", by_detail=True)
+        _get_note(ctx)("makeup", "skipped", "连登状态异常", by_detail=True)
         return 0
     token, uid, domain = identity
     paths = cfg["activity_paths"]
-    kind, hdata = _activity_fetch(cfg, token, uid, domain, paths, full=True)
+    kind, hdata = _activity_fetch(ctx, cfg, token, uid, domain, paths, full=True)
     if kind != "ok" or not isinstance(hdata, dict):
-        note("makeup", "skipped", "活跃日历异常", by_detail=True)
+        _get_note(ctx)("makeup", "skipped", "活跃日历异常", by_detail=True)
         return 0
     try:
         dates = _makeup_candidates(sdata, hdata)
     except ValueError as e:
-        log("makeup candidates ERROR %s" % e, tag="makeup")
+        ctx.log("makeup candidates ERROR %s" % e, tag="makeup")
         return 0
     if not dates:
-        note("makeup", "skipped", "无需补登", by_detail=True)
+        _get_note(ctx)("makeup", "skipped", "无需补登", by_detail=True)
         return 0
     # v3.20.1：先算断档再查卡——无断档优先报「无需补登」，确有断档但无卡才报「卡耗尽」
     balance = _makeup_balance(sdata)
     if balance <= 0:
-        note("makeup", "skipped", "卡耗尽", by_detail=True)
+        _get_note(ctx)("makeup", "skipped", "卡耗尽", by_detail=True)
         return 0
     # v3.17.1：一轮补完当月断档（dates 已按最近优先）；受 balance 递减约束，
     # 余额耗尽即停。单张写不重试：成功/竞争继续下一张，其他失败整段停止。
@@ -441,28 +448,28 @@ def _makeup_tick(cfg):
     headers = cfg.get("auth_headers")
     for d in dates:
         if balance <= 0:
-            note("makeup", "skipped", "卡耗尽", by_detail=True)
+            _get_note(ctx)("makeup", "skipped", "卡耗尽", by_detail=True)
             break
         body = json.dumps({"target_date": d}).encode("utf-8")
-        rcode, rtext = post(base + "/activity/growth/makeup-cards/use",
+        rcode, rtext = ctx.post(base + "/activity/growth/makeup-cards/use",
                             token, uid, domain, headers, body=body)
         if rcode == 200:
             try:
                 rd = json.loads(rtext) or {}
                 if isinstance(rd, dict) and rd.get("code") == 0:
-                    log("【补登成功】目标日期 %s RAW: %s" % (d, rtext), tag="makeup")
+                    ctx.log("【补登成功】目标日期 %s RAW: %s" % (d, rtext), tag="makeup")
                     _MAKEUP_DONE_DATE = today
                     balance -= 1  # 本地递减，防超发（服务端为最终权威）
                     made += 1
                     continue
             except Exception:
                 pass
-            log("makeup POST 200 但 code!=0 target=%s RAW: %s" % (d, rtext), tag="makeup")
+            ctx.log("makeup POST 200 但 code!=0 target=%s RAW: %s" % (d, rtext), tag="makeup")
             break
         if rcode == 400 and "no makeup needed" in (rtext or ""):
-            note("makeup", "skipped", "无需补登", by_detail=True)
+            _get_note(ctx)("makeup", "skipped", "无需补登", by_detail=True)
             continue
-        log("makeup POST 失败 target=%s code=%s RAW: %s" % (d, rcode, rtext), tag="makeup")
+        ctx.log("makeup POST 失败 target=%s code=%s RAW: %s" % (d, rcode, rtext), tag="makeup")
         break
     return made
 
@@ -479,7 +486,7 @@ def _activation_headers(token, uid, domain, extra=None):
     return h
 
 
-def _activation_do(cfg, identity):
+def _activation_do(ctx, cfg, identity):
     """发一次完整三段式拟真对话，成功返回 True。
 
     判据：score>0 → 当日已激活，直接跳过、零写入。
@@ -489,36 +496,36 @@ def _activation_do(cfg, identity):
     token, uid, domain = identity
     # 判据：先查活跃度，>0 即完成当日登录激活，绝不发请求（阁主约束）。
     paths = cfg["activity_paths"]
-    kind, today = _activity_fetch(cfg, token, uid, domain, paths)
+    kind, today = _activity_fetch(ctx, cfg, token, uid, domain, paths)
     if kind == "ok" and isinstance(today, dict):
         active = today.get("is_active")
         score = today.get("score") or 0
         if active is True or (active is None and isinstance(score, (int, float))
                               and score > 0):
-            log("activation skipped（score=%s 当日已活跃）" % score, tag="activation")
+            ctx.log("activation skipped（score=%s 当日已活跃）" % score, tag="activation")
             return True  # 已激活，视为本机会点完成（不写、不重试）
     else:
         # 活跃度接口不可用：不盲目发对话，留待下个机会点（只记日志）
-        note("activation", "skipped", "活跃度接口不可用", by_detail=True)
+        _get_note(ctx)("activation", "skipped", "活跃度接口不可用", by_detail=True)
         return False
     base = _ACTIVATION_BASE
     headers = _activation_headers(token, uid, domain)
 
     # ⓪ 动态选模（models 接口→缓存→兜底）；无模型可用则日志+弹窗、放弃本次
     model_id, model_name, from_cache = _pick_activation_model(
-        cfg, token, uid, domain, headers)
+        ctx, cfg, token, uid, domain, headers)
     if not model_id:
         msg = "活跃度激活失败：模型列表拉取失败且无可用缓存，请检查网络后重试"
-        _alert("签到激活", msg, "activation")
-        _tray_balloon("签到激活", msg)
+        ctx._alert("签到激活", msg, "activation")
+        ctx._tray_balloon("签到激活", msg)
         return False
-    log("activation model picked: %s (%s) from_cache=%s" %
+    ctx.log("activation model picked: %s (%s) from_cache=%s" %
         (model_id, model_name, from_cache), tag="activation")
 
     # ① 建会话
     conv_name = "daily-activate-" + datetime.date.today().isoformat()
-    body1 = json.dumps({"name": conv_name + "-" + new_client_token()[:8]}).encode("utf-8")
-    c1, t1 = post(base + "/console/webchat/conversations",
+    body1 = json.dumps({"name": conv_name + "-" + ctx.new_client_token()[:8]}).encode("utf-8")
+    c1, t1 = ctx.post(base + "/console/webchat/conversations",
                   token, uid, domain, headers, body=body1)
     conv_id = ""
     if c1 == 200:
@@ -527,9 +534,9 @@ def _activation_do(cfg, identity):
                           .get("conversationId") or "")
         except Exception:
             pass
-    log("activation step1 create conv HTTP=%s id=%s RAW: %s" % (c1, conv_id, t1), tag="activation")
+    ctx.log("activation step1 create conv HTTP=%s id=%s RAW: %s" % (c1, conv_id, t1), tag="activation")
     if not conv_id:
-        log("activation ABORT（无会话 id）", tag="activation")
+        ctx.log("activation ABORT（无会话 id）", tag="activation")
         return False
 
     # ② chat/completions 流式读到 [DONE]（成败均不阻断 step3 上报）
@@ -560,18 +567,18 @@ def _activation_do(cfg, identity):
         body = json.dumps({"messages": [{"role": "user", "content": _ACTIVATION_PROMPT}],
                            "model": model, "stream": True,
                            "conversationId": conv_id}).encode("utf-8")
-        return post_stream(base + "/console/chat/completions",
+        return ctx.post_stream(base + "/console/chat/completions",
                            token, uid, domain, sse_headers, body, _on_line)
 
     def _chat_ok(code):
         return code == 200 and (state["done"] or state["mid"])
 
     c2 = _send_chat(model_id)
-    log("activation step2 chat model=%s HTTP=%s done=%s mid=%s" %
+    ctx.log("activation step2 chat model=%s HTTP=%s done=%s mid=%s" %
         (model_id, c2, state["done"], state["mid"]), tag="activation")
     # 上报解耦：step2 成败均继续 step3（mid 空则合成）；限流/失败不影响计分，不换模型重试
     if not _chat_ok(c2):
-        log("activation step2 FAILED（限流/失败不加分也不减分），仍继续上报（解耦保计分）", tag="activation")
+        ctx.log("activation step2 FAILED（限流/失败不加分也不减分），仍继续上报（解耦保计分）", tag="activation")
 
     # ③ /v2/report 三类事件上报（活跃计分关键）；判据＝读回 score 增量 S1-S0>0
     common = {"userId": uid, "userNickname": "", "ideName": "web-Agents",
@@ -599,14 +606,14 @@ def _activation_do(cfg, identity):
              "agentName": "cli", "agentType": "main"},
         ]
         body = json.dumps(events).encode("utf-8")
-        code, txt = post(base + "/v2/report", token, uid, domain, headers, body=body)
-        log("activation step3 report HTTP=%s RAW: %s" % (code, txt), tag="activation")
+        code, txt = ctx.post(base + "/v2/report", token, uid, domain, headers, body=body)
+        ctx.log("activation step3 report HTTP=%s RAW: %s" % (code, txt), tag="activation")
         return code
 
     def _score_after_report(delay=0.2):
         """上报后读回活跃分 S1：先等 delay 秒让服务端事件计分刷新，再取 today.score。"""
         time.sleep(delay)
-        kind2, t2 = _activity_fetch(cfg, token, uid, domain, paths)
+        kind2, t2 = _activity_fetch(ctx, cfg, token, uid, domain, paths)
         if kind2 == "ok" and isinstance(t2, dict):
             return t2.get("score")
         return None
@@ -623,14 +630,14 @@ def _activation_do(cfg, identity):
         ok = _score_gain_ok(s0, s1)
         # 校验日志只报诊断结论；分数明细由成功/失败日志各展示一次，避免相邻两行重复。
         result = "校验通过" if ok else "计分未增长"
-        log("activation %s %s（HTTP=%s）" % (tag, result, code), tag="activation")
+        ctx.log("activation %s %s（HTTP=%s）" % (tag, result, code), tag="activation")
         return ok, s1
 
-    rid = "cmb-" + new_client_token()
-    mid = state["mid"] or ("cmb-" + new_client_token())
+    rid = "cmb-" + ctx.new_client_token()
+    mid = state["mid"] or ("cmb-" + ctx.new_client_token())
     ok1, s1 = _try_report(rid, mid, "首报")
     if ok1:
-        log("【活跃度激活成功】%s，消息 id=%s" %
+        ctx.log("【活跃度激活成功】%s，消息 id=%s" %
             (_score_gain_text(s0, s1), mid), tag="activation")
         return True
 
@@ -639,19 +646,19 @@ def _activation_do(cfg, identity):
     time.sleep(_ACTIVATION_REPORT_BACKOFF)
     ok2, s1 = _try_report(rid, mid, "退避补发")
     if ok2:
-        log("【活跃度激活成功·补发】%s" % _score_gain_text(s0, s1), tag="activation")
+        ctx.log("【活跃度激活成功·补发】%s" % _score_gain_text(s0, s1), tag="activation")
         return True
 
     # 两次上报后 score 均未增加 → 日志+弹窗提醒，不静默吞失败
-    log("activation FAILED（两次上报后活跃分均未增长，%s）" %
+    ctx.log("activation FAILED（两次上报后活跃分均未增长，%s）" %
         _score_gain_text(s0, s1), tag="activation")
-    _alert("签到激活提醒", "活跃度激活失败：活跃分未增长，请稍后于下一机会点重试。",
+    ctx._alert("签到激活提醒", "活跃度激活失败：活跃分未增长，请稍后于下一机会点重试。",
            "activation")
-    _tray_balloon("签到激活提醒", "活跃度激活失败，请稍后重试。")
+    ctx._tray_balloon("签到激活提醒", "活跃度激活失败，请稍后重试。")
     return False
 
 
-def _activation_tick(cfg):
+def _activation_tick(ctx, cfg):
     """拟真对话激活机会点：活跃度<=0 时自主发完整链路点亮（v3.19.0 单次出结论）。
 
     config.activation_enabled 默认开；活跃度>0（含 score>0 跳过）视为已完成。
@@ -664,24 +671,24 @@ def _activation_tick(cfg):
         _ACTIVATION_DONE_DATE = None
         _ACTIVATION_LAST_DATE = today
     if not cfg.get("activation_enabled"):
-        note("activation", "skipped", "未启用", by_detail=True)
+        _get_note(ctx)("activation", "skipped", "未启用", by_detail=True)
         return
     if _ACTIVATION_DONE_DATE == today:
-        note("activation", "skipped", "当日已激活", by_detail=True)
+        _get_note(ctx)("activation", "skipped", "当日已激活", by_detail=True)
         return
     try:
         identity = credential_store.get_identity()
     except Exception as e:
-        log("activation identity ERROR %s: %s" % (type(e).__name__, e), tag="activation")
+        ctx.log("activation identity ERROR %s: %s" % (type(e).__name__, e), tag="activation")
         return
-    ok = _activation_do(cfg, identity)
+    ok = _activation_do(ctx, cfg, identity)
     if ok:
         _ACTIVATION_DONE_DATE = today
-        log("activation done", tag="activation")
+        ctx.log("activation done", tag="activation")
     else:
-        log("activation FAILED（不重试）", tag="activation")
+        ctx.log("activation FAILED（不重试）", tag="activation")
 
-def _settle_tick(cfg):
+def _settle_tick(ctx, cfg):
     """补登↔兑换收敛循环：先补后兑跑到不动点（v3.19.0）。
 
     每轮 _makeup_tick（返回补成功张数）+ _redeem_attempt（返回(kind,granted)）。
@@ -692,29 +699,29 @@ def _settle_tick(cfg):
     try:
         identity = credential_store.get_identity()
     except Exception as e:
-        log("settle identity ERROR %s: %s" % (type(e).__name__, e), tag="settle")
+        ctx.log("settle identity ERROR %s: %s" % (type(e).__name__, e), tag="settle")
         return
     total_made = 0
     total_granted = 0
     for rnd in range(1, SETTLE_MAX_ROUNDS + 1):
-        made = _makeup_tick(cfg)
-        kind, granted = _redeem_attempt(identity, cfg)
+        made = _makeup_tick(ctx, cfg)
+        kind, granted = _redeem_attempt(ctx, identity, cfg)
         total_made += made
         total_granted += granted
-        log("settle round %d: made=%d granted=%d kind=%s" % (rnd, made, granted, kind), tag="settle")
+        ctx.log("settle round %d: made=%d granted=%d kind=%s" % (rnd, made, granted, kind), tag="settle")
         if made == 0 and granted == 0:
-            log("settle converged at round %d（无进展）" % rnd, tag="settle")
+            ctx.log("settle converged at round %d（无进展）" % rnd, tag="settle")
             break
         if kind == "error" and made == 0:
-            log("settle stopped at round %d（令牌/网络异常）" % rnd, tag="settle")
+            ctx.log("settle stopped at round %d（令牌/网络异常）" % rnd, tag="settle")
             break
     else:
-        log("settle reached max rounds %d" % SETTLE_MAX_ROUNDS, tag="settle")
+        ctx.log("settle reached max rounds %d" % SETTLE_MAX_ROUNDS, tag="settle")
     if total_granted > 0:
-        balloon = globals().get("_tray_balloon")
+        balloon = ctx._tray_balloon
         if balloon:
             try:
                 balloon("连登奖励已领取", "连续登录奖励已自动兑换到账")
             except Exception as e:
-                log("settle balloon ERROR %s: %s" % (type(e).__name__, e), tag="settle")
-    log("settle done: made=%d granted=%d" % (total_made, total_granted), tag="settle")
+                ctx.log("settle balloon ERROR %s: %s" % (type(e).__name__, e), tag="settle")
+    ctx.log("settle done: made=%d granted=%d" % (total_made, total_granted), tag="settle")

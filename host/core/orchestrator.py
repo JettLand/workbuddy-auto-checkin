@@ -124,14 +124,14 @@ def _collect(graph):
     return phase_ticks, guard_ticks, primary_tick, hooks
 
 
-def _do_verify(cfg, identity, fn):
+def _do_verify(ctx, cfg, identity, fn):
     """活动日历复核（单一真源）：True=到账 / False=缺卡。
 
     缺卡时记 verify_missing 日志与收敛登记，调用方据此置
     verified_missing=True、result=_UNCERTAIN，避免末尾按成功清零。
     首次 ok 复核与补跑成功复核共用本函数，文案与收敛只有一份。
     """
-    if fn and fn(cfg, identity):
+    if fn and fn(ctx, cfg, identity):
         log("verify -> ok (in activity calendar)", tag="checkin")
         return True
     log("verify -> MISSING from activity calendar", tag="checkin")
@@ -141,7 +141,7 @@ def _do_verify(cfg, identity, fn):
     return False
 
 
-def _force_renew_and_rerun(trigger, cfg, guard_ticks, pfn, psw, identity, result):
+def _force_renew_and_rerun(ctx, trigger, cfg, guard_ticks, pfn, psw, identity, result):
     """401 force 换发重跑（单一实现，主链与补跑共用）。
 
     动作本体：guard(force) 换发 → 重取凭证 → 重跑 primary → 记 rerun 日志。
@@ -156,7 +156,7 @@ def _force_renew_and_rerun(trigger, cfg, guard_ticks, pfn, psw, identity, result
     for gfn, sw in guard_ticks:
         if not _switch_on(cfg, sw):
             continue
-        st = gfn(cfg, force=True)
+        st = gfn(ctx, cfg, force=True)
         log("%s trigger guard(force) -> %s" % (trigger, st), tag="sched")
         if st == "success":
             forced = True
@@ -171,7 +171,7 @@ def _force_renew_and_rerun(trigger, cfg, guard_ticks, pfn, psw, identity, result
         _identity_failed_alert()
         return identity, result, "identity_failed"
     if pfn and _switch_on(cfg, psw):
-        result = pfn(cfg, identity)  # 重跑签到一次
+        result = pfn(ctx, cfg, identity)  # 重跑签到一次
         log("%s trigger rerun -> %s" % (trigger, result), tag="sched")
     return identity, result, "done"
 
@@ -191,8 +191,11 @@ def _watchdog_check(start, trigger):
     return False
 
 
-def _run(trigger):
-    """v4.0.0 phase 状态机：guard → identity → primary → [401 force] → 分派 → normal。"""
+def _run(ctx, trigger):
+    """v4.0.0 phase 状态机：guard → identity → primary → [401 force] → 分派 → normal。
+
+    C2：ctx 由 payload.main() 构造、经 daemon 传入，所有插件入口前置 ctx。
+    """
     global _RENEW_FAILED_ALERTED
     log("trigger -> %s" % trigger, tag="sched")  # 派工行前置：异常轮亦留触发源
     _t0 = time.monotonic()  # 阶段预算起点（补跑返回后重置）
@@ -209,7 +212,7 @@ def _run(trigger):
         for gfn, sw in phase_ticks.get("guard", []):
             if not _switch_on(cfg, sw):
                 continue
-            st = gfn(cfg)
+            st = gfn(ctx, cfg)
             log("%s trigger guard -> %s" % (trigger, st), tag="sched")
             if st == "success":
                 guard_ok = True
@@ -222,7 +225,7 @@ def _run(trigger):
         # 只按 SPEC switch 跑一次；不进 guard_ticks，故 401 force 不重跑诊断。
         for pfn, psw in phase_ticks.get("probe", []):
             if _switch_on(cfg, psw):
-                pfn(cfg)
+                pfn(ctx, cfg)
         if _watchdog_check(_t0, trigger):
             return
 
@@ -241,7 +244,7 @@ def _run(trigger):
         result = None
         pfn, psw = primary_tick if primary_tick else (None, None)
         if pfn and _switch_on(cfg, psw):
-            result = pfn(cfg, identity)
+            result = pfn(ctx, cfg, identity)
 
         # 401 回跳：token_invalid 且前置未成功换发 → 内置动作 force 一次
         # 动作本体抽到 _force_renew_and_rerun，与补跑路径共用同一份实现。
@@ -250,7 +253,7 @@ def _run(trigger):
         if result == "token_invalid" and not guard_ok \
                 and h401 and h401[1] == "builtin":
             identity, result, state = _force_renew_and_rerun(
-                trigger, cfg, guard_ticks, pfn, psw, identity, result)
+                ctx, trigger, cfg, guard_ticks, pfn, psw, identity, result)
             force_done = True
             if state == "identity_failed":
                 log("trigger -> identity_unavailable (post-force)", tag="sched")
@@ -268,7 +271,7 @@ def _run(trigger):
             if target == "_retry_network":
                 if fn:
                     # 二元组：结果码 + 真正完成本次签到所用的凭证（跨日终止为 None）
-                    result, retry_identity = fn(cfg)
+                    result, retry_identity = fn(ctx, cfg)
                     _t0 = time.monotonic()  # 补跑等待段豁免，重置活跃预算起点
 
                     # 补跑带回令牌失效：复用主链同一 force 函数（阁主裁定，不重复造轮子）。
@@ -276,7 +279,7 @@ def _run(trigger):
                     if result == "token_invalid" and not force_done \
                             and h401 and h401[1] == "builtin":
                         retry_identity, result, state = _force_renew_and_rerun(
-                            trigger, cfg, guard_ticks, pfn, psw, retry_identity, result)
+                            ctx, trigger, cfg, guard_ticks, pfn, psw, retry_identity, result)
                         force_done = True
                         # 补跑 force 重取凭证失败：force 函数已记日志 + 弹窗，
                         # 二次分派不新增早退留痕点（红线1），直接终止本轮，
@@ -288,12 +291,12 @@ def _run(trigger):
                     # 触发 verify_checkin，此处显式补上，且用补跑那次的凭证复核。
                     if result in _SUCCESS_CODES:
                         v = hooks.get(result) or hooks.get("ok")
-                        if not _do_verify(cfg, retry_identity, v[2] if v else None):
+                        if not _do_verify(ctx, cfg, retry_identity, v[2] if v else None):
                             verified_missing = True
                             result = _UNCERTAIN
             elif target == "verify_checkin":
                 # ok / already：活动日历复核（与补跑共用同一真源）
-                if not _do_verify(cfg, identity, fn):
+                if not _do_verify(ctx, cfg, identity, fn):
                     verified_missing = True
                     result = _UNCERTAIN
 
@@ -308,7 +311,7 @@ def _run(trigger):
                 if _watchdog_check(_t0, trigger):
                     return
                 if _switch_on(cfg, sw):
-                    fn(cfg)
+                    fn(ctx, cfg)
         log("trigger -> %s" % result, tag="sched")  # 收尾行：本轮走完
     except Exception as e:
         log("%s trigger ERROR %s: %s" % (trigger, type(e).__name__, e), tag="sched")

@@ -1,10 +1,9 @@
 # -*- coding: utf-8 -*-
 """令牌续期插件：前置守卫 + 401 force 触发（role=guard，先于签到执行）。
 
-由 payload._load_plugins() 经 runpy.run_path(init_globals=...) 加载。
-底座符号（log/_alert/get/post/_token_expiry_info 等）由 payload 注入；
-底层模块 credential_store 直接 import（复用 read_refresh_token /
-write_renewed_session / token_expiry / route_a）。
+由 core.plugins 按路径 import 加载；底座能力经参数 ctx 取得（C2，
+无模块级注入符号）。底层模块 credential_store 直接 import（复用
+read_refresh_token / write_renewed_session / token_expiry / route_a）。
 
 状态语义：success / skipped / failed，供编排层 C″ 与失败即弹（B2）消费。
 """
@@ -41,9 +40,9 @@ def _renewal_endpoint(cfg):
     return base
 
 
-def _expiry_days(cfg):
+def _expiry_days(ctx, cfg):
     """剩余天数（float）；无有效期返回 None。"""
-    _, remain = _token_expiry_info(cfg)
+    _, remain = ctx._token_expiry_info(cfg)
     return remain
 
 
@@ -102,19 +101,19 @@ def _do_exchange(cfg, refresh_jwt, domain):
     return new_access, new_refresh, exp_in, ref_exp_in, session_state
 
 
-def _renewal_guard(cfg, force=False):
+def _renewal_guard(ctx, cfg, force=False):
     """续期守卫：常规剩余 <27 天或 force=True 才换发+写回。
 
     返回 'success' / 'skipped' / 'failed'。失败留下一触发点、无无限重试；
     force 遇 route_a 过期硬阻断按 failed（由编排层立即弹窗，B2）。
     """
     try:
-        remain = _expiry_days(cfg)
+        remain = _expiry_days(ctx, cfg)
         if not force and (remain is None or remain >= 27):
             if remain is None:
-                log("renew 跳过：无令牌有效期", tag="renew")
+                ctx.log("renew 跳过：无令牌有效期", tag="renew")
             else:
-                log("renew 跳过：剩余 %.2f 天 ≥ 27 天阈值" % remain, tag="renew")
+                ctx.log("renew 跳过：剩余 %.2f 天 ≥ 27 天阈值" % remain, tag="renew")
             return "skipped"
 
         refresh_jwt, key_id = credential_store.read_refresh_token()
@@ -139,8 +138,8 @@ def _renewal_guard(cfg, force=False):
             new_access, new_refresh, expires_at, refresh_expires_at, key_id,
             session_state)
 
-        log("renew 令牌续期成功：写回新令牌对，expires +%ds" % exp_in, tag="renew")
+        ctx.log("renew 令牌续期成功：写回新令牌对，expires +%ds" % exp_in, tag="renew")
         return "success"
     except Exception as e:
-        log("renew 令牌续期失败：%s: %s" % (type(e).__name__, e), tag="renew")
+        ctx.log("renew 令牌续期失败：%s: %s" % (type(e).__name__, e), tag="renew")
         return "failed"

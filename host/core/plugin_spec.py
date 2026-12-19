@@ -4,9 +4,11 @@
 方向三：`PluginSpec` dataclass 取代字符串 META 字典，加载期强校验——字段拼错
 （如 swithes）在构造时即 fail-fast，不再静默降级为缺省。
 
-ctx 来源单一：`make_ctx()` 构造插件底座能力对象；`plugins._plugin_injected`
-从 ctx 解包出符号名注入 runpy（符号名是 ctx 的视图，非第二来源）。插件函数体
-逐字保留，继续用注入的符号名，不改为 ctx.xxx（守红线 3：190+ 处调用零改动）。
+ctx 来源单一：`make_ctx()` 构造插件底座能力对象，由 payload.main() 作为
+composition root 唯一构造点，经 daemon→orchestrator→插件入口→内部 helper
+逐层显式传参；插件函数体统一经参数 ctx.xxx 取能力，无模块级全局单例。
+托盘三符号（notify/balloon/wake）由运行时注入，这里只接受参数、不 import
+tray（避免循环依赖）。
 """
 from dataclasses import dataclass, field
 from types import SimpleNamespace
@@ -67,11 +69,13 @@ def effective_phase(spec):
     return spec.phase if spec.phase is not None else spec.role
 
 
-def make_ctx(tray_notify=None, tray_balloon=None):
-    """构造插件底座能力对象——插件可用能力的唯一来源。
+def make_ctx(tray_notify=None, tray_balloon=None, cfg_wake=None):
+    """构造插件底盘能力对象——插件可用能力的唯一来源。
 
-    tray_notify/tray_balloon 由运行时注入（tray_host → payload → plugins），
-    这里只接受参数，不在本模块 import tray（避免循环依赖）。
+    tray_notify/tray_balloon/cfg_wake 由运行时注入（tray_host → payload →
+    daemon/plugins），这里只接受参数，不在本模块 import tray（避免循环依赖）。
+    cfg_wake 是 daemon 设置页即时唤醒脉冲（threading.Event），非托盘符号，
+    但同属运行时注入能力，一并收入 ctx 消除 daemon 的 globals() 读取。
     """
     return SimpleNamespace(
         log=log, _alert=_alert, get=get, post=post, post_stream=post_stream,
@@ -81,6 +85,7 @@ def make_ctx(tray_notify=None, tray_balloon=None):
         _schedule_from_cfg=_schedule_from_cfg, next_run_at=next_run_at,
         new_client_token=new_client_token, make_note=make_note,
         _tray_notify=tray_notify, _tray_balloon=tray_balloon,
+        _cfg_wake=cfg_wake,
     )
 
 

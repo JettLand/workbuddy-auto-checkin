@@ -1,15 +1,15 @@
 # -*- coding: utf-8 -*-
 """从 payload.py 拆分：插件目录发现/META 校验/偏序拓扑。"""
 
+import importlib.util
 import os
-import runpy
 import sys
 
 from defaults import APP_NAME
 
 from .logging import log
 from .notify import _alert
-from .plugin_spec import PluginSpec, effective_phase, make_ctx
+from .plugin_spec import PluginSpec, effective_phase
 
 _BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PLUGIN_GRAPH = []   # 有序执行图（node 含 spec/ticks/phase），状态机唯一消费源
@@ -30,21 +30,11 @@ def _order_from_filename(fn):
     return 0
 
 
-def _plugin_injected():
-    """插件底座符号：唯一来源 make_ctx()，解包出符号名注入 runpy。
+def _discover_plugins(plugins_dir):
+    """扫 plugins/*.py → 按路径 import 读 SPEC（typed）→ 校验；返回有序节点列表。
 
-    符号名与改前逐项相等（插件函数体零改动）；ctx 是这些能力的单一真源，
-    符号名只是 ctx 的视图，不构成第二来源（D5 修正）。
-    """
-    ctx = make_ctx(
-        tray_notify=globals().get("_tray_notify"),
-        tray_balloon=globals().get("_tray_balloon"),
-    )
-    return vars(ctx).copy()
-
-def _discover_plugins(plugins_dir, injected):
-    """扫 plugins/*.py → runpy 读 SPEC（typed）→ 校验；返回有序节点列表。
-
+    C2：插件由参数 ctx 取能力，模块顶层不再依赖注入符号（note 惰性化），故
+    加载期无需任何注入——标准 import 取代 runpy，插件成为可静态分析的真实模块。
     契约非法 / 导入失败 → 记 error 跳过该节点（防自锁）；重名 → ValueError(fail-fast)。
     节点结构：{"name","role","phase","spec","ticks":[(fn,sw)...],"module","order","depends_on"}
     order 取自文件名 <数字>_ 前缀（静态版落盘无前缀时取 0，靠 depends_on 全序）。
@@ -55,7 +45,11 @@ def _discover_plugins(plugins_dir, injected):
             continue
         path = os.path.join(plugins_dir, fn)
         try:
-            ns = runpy.run_path(path, init_globals=dict(injected))
+            mod_spec = importlib.util.spec_from_file_location(
+                "_wb_plugin_" + fn[:-3], path)
+            module = importlib.util.module_from_spec(mod_spec)
+            mod_spec.loader.exec_module(module)
+            ns = vars(module)
         except Exception as e:
             log("plugin load ERROR %s: %s: %s" % (fn, type(e).__name__, e), tag="misc")
             continue
@@ -139,8 +133,8 @@ def _plugin_config_alert(err):
 def _load_plugins():
     """目录发现 + SPEC 自声明 + 偏序拓扑 + 能力校验 → 产出 PLUGIN_GRAPH。
 
-    保留 runpy 两坑纪律：①插件改状态须 fn.__globals__（本加载器只读函数引用，
-    状态留在各自插件模块 globals）；②plugins/ 入 sys.path（冻结态须显式）。
+    C2：插件经参数 ctx 取能力，加载器只读函数引用不注入符号；plugins/ 仍入
+    sys.path（冻结态插件间绝对 import 须显式）。
     """
     plugins_dir = os.path.join(_BASE, "plugins")
     if not os.path.isdir(plugins_dir):
@@ -149,13 +143,13 @@ def _load_plugins():
     if plugins_dir not in sys.path:
         sys.path.insert(0, plugins_dir)
     try:
-        nodes = _discover_plugins(plugins_dir, _plugin_injected())
+        nodes = _discover_plugins(plugins_dir)
         return _topo_order(nodes)
     except ValueError as e:
         _plugin_config_alert(e)
         return []
 
-__all__ = ["PLUGIN_GRAPH", "_plugin_injected", "_discover_plugins",
+__all__ = ["PLUGIN_GRAPH", "_discover_plugins",
            "_topo_order", "_load_plugins", "BUILTIN_CAPABILITIES"]
 
 def _init():

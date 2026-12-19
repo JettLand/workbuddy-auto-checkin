@@ -1,10 +1,9 @@
 # -*- coding: utf-8 -*-
 """签到主插件：签到链 + 设备令牌 + 图灵盾发现（自 payload 逐字节迁入，A 类判据零改动）。
 
-由 payload._load_plugins() 经 runpy.run_path(init_globals=...) 加载一次。
-底座符号（log/_alert/get/post/post_stream/_resp_data/_save_config/
-_parse_hhmm/SCHEDULE/_tray_notify/_tray_balloon/RETRY_MAX）
-由 payload 注入；底层模块 credential_store 直接 import。
+由 core.plugins 按路径 import 加载；底座能力（ctx.log/ctx.get/
+ctx.post/ctx._resp_data/ctx._alert 等）经参数 ctx 取得（C2），
+底层模块 credential_store 直接 import。
 """
 from core.plugin_spec import PluginSpec
 from defaults import APP_NAME
@@ -113,7 +112,7 @@ def _candidate_roots(cfg):
 
 
 
-def _turing_params(cfg):
+def _turing_params(ctx, cfg):
     """缓存式自适应解析图灵盾参数，返回 (addon, channelId, name, version)。
 
     配置有效（addon 目录存在且参数齐）→ 直读；失效/缺失 → 按候选根
@@ -154,10 +153,10 @@ def _turing_params(cfg):
                   "turing_product_name": name,
                   "turing_product_version": ver}
         # 不传 cfg：从磁盘重读再合并，避免覆盖 GUI「确认保存」并发写入的时点键
-        if _save_config(params):
-            log("turing 参数发现于 %s -> runtime 已更新" % root, tag="cred")
+        if ctx._save_config(params):
+            ctx.log("turing 参数发现于 %s -> runtime 已更新" % root, tag="cred")
         else:
-            log("turing 配置写入失败（发现于 %s）" % root, tag="cred")
+            ctx.log("turing 配置写入失败（发现于 %s）" % root, tag="cred")
         cfg.update(params)
         return (new_addon, cid, name, ver)
     if addon and os.path.isdir(addon):
@@ -165,8 +164,8 @@ def _turing_params(cfg):
         return (addon, int(cfg["turing_channel_id"]),
                 str(cfg["turing_product_name"]),
                 str(cfg.get("turing_product_version") or "5.12.3"))
-    log("turing 发现完全失败", tag="cred")
-    _alert(APP_NAME,
+    ctx.log("turing 发现完全失败", tag="cred")
+    ctx._alert(APP_NAME,
            "图灵盾参数自动发现失败，今日签到可能不计入活动日历，"
            "请检查 WorkBuddy 客户端是否已安装。", "turing")
     return None
@@ -250,7 +249,7 @@ def _node_runtimes(cfg):
 
 
 
-def device_token(cfg):
+def device_token(ctx, cfg):
     """本地加载客户端图灵 SDK 产出设备令牌；不可用返回 None（退化为无令牌直发）。
 
     客户端 11-20 升级后签到活动日历按设备令牌事后校验，无令牌的签到
@@ -270,13 +269,13 @@ def device_token(cfg):
     带设备信息段的 3 段令牌，与真实不符。长度随时效编码漂移（5.12.3 实测
     客户端单段 743~751、本程序单段 727~827），非固定区间。
     """
-    p = _turing_params(cfg)
+    p = _turing_params(ctx, cfg)
     if p is None:
-        log("device token unavailable: 图灵盾参数发现失败", tag="cred")
+        ctx.log("device token unavailable: 图灵盾参数发现失败", tag="cred")
         return None
     runtimes = _node_runtimes(cfg)
     if not runtimes:
-        log("device token unavailable: 无可用 node 运行时（PATH 无 node，客户端内核未找到）", tag="cred")
+        ctx.log("device token unavailable: 无可用 node 运行时（PATH 无 node，客户端内核未找到）", tag="cred")
         return None
     addon, cid, name, ver = p
     script = (
@@ -302,7 +301,7 @@ def device_token(cfg):
             last_err = "rc=%s err=%s" % (r.returncode, (r.stderr or "").strip()[:100])
         except Exception as exc:
             last_err = "%s: %s" % (type(exc).__name__, str(exc)[:80])
-    log("device token unavailable: 产令牌失败（%s）" % last_err, tag="cred")
+    ctx.log("device token unavailable: 产令牌失败（%s）" % last_err, tag="cred")
     return None
 
 
@@ -315,7 +314,7 @@ def checkin_headers(cfg, token):
 
 
 
-def _announce_success(text):
+def _announce_success(ctx, text):
     """签到受理 200 时输出明确成功日志与托盘信息气泡（轻量，不弹模态窗）。"""
     credit = streak = "?"
     try:
@@ -330,60 +329,60 @@ def _announce_success(text):
                 else data.get("streak_days")
     except Exception:
         pass
-    log("【签到成功】积分 +%s，连续签到 %s 天" % (credit, streak), tag="checkin")
-    balloon = globals().get("_tray_balloon")
+    ctx.log("【签到成功】积分 +%s，连续签到 %s 天" % (credit, streak), tag="checkin")
+    balloon = ctx._tray_balloon
     if balloon:
         try:
             balloon("签到成功", "今日积分 +%s，连续签到 %s 天" % (credit, streak))
         except Exception as e:
-            log("success balloon ERROR %s: %s" % (type(e).__name__, e), tag="misc")
+            ctx.log("success balloon ERROR %s: %s" % (type(e).__name__, e), tag="misc")
 
 
 
-def run_once(cfg, identity):
+def run_once(ctx, cfg, identity):
     """单次签到：cfg 与 identity 由 _run 统一读取一次后注入（#2+#5 收敛）。"""
     token, uid, domain = identity
-    deadline, remain = _token_expiry_info(cfg)
+    deadline, remain = ctx._token_expiry_info(cfg)
     if deadline:
-        log("login token expiry: %s（剩余 %.2f 天）"
+        ctx.log("login token expiry: %s（剩余 %.2f 天）"
             % (deadline, remain), tag="cred")
     else:
-        log("login token expiry: unavailable", tag="cred")
-    log("identity 来源：%s" % credential_store._LAST_IDENTITY_SOURCE, tag="cred")
+        ctx.log("login token expiry: unavailable", tag="cred")
+    ctx.log("identity 来源：%s" % credential_store._LAST_IDENTITY_SOURCE, tag="cred")
     base = cfg["api_base"].rstrip("/")
-    headers = checkin_headers(cfg, device_token(cfg))
+    headers = checkin_headers(cfg, device_token(ctx, cfg))
     if headers.get("X-Device-Token"):
-        log("device token ready len=%d" % len(headers["X-Device-Token"]), tag="cred")
+        ctx.log("device token ready len=%d" % len(headers["X-Device-Token"]), tag="cred")
     else:
-        log("device token unavailable；不携带令牌发送", tag="cred")
+        ctx.log("device token unavailable；不携带令牌发送", tag="cred")
     # 服务端有效期检测：状态端点（复用同一 Bearer）若齐全地以 401/403
     # 拒绝、且无任何 200，判登录令牌在服务端已失效——提前短路，不发无效
     # 签到 POST。网络错误 code=0 不参与判定；任一 200 即视为令牌有效。
     auth_rejected = False
     auth_accepted = False
     for path in cfg["checkin_status_paths"]:
-        code, text = post(base + path, token, uid, domain, cfg.get("auth_headers"))
+        code, text = ctx.post(base + path, token, uid, domain, cfg.get("auth_headers"))
         if code in (401, 403):
             auth_rejected = True
             continue
         if code != 200:
             continue
         auth_accepted = True
-        data = _resp_data(text)
+        data = ctx._resp_data(text)
         if data.get("active") is False:
             return "inactive"
         if data.get("today_checked_in") is True:
-            log("skipped（今日已签到）", tag="checkin")
+            ctx.log("skipped（今日已签到）", tag="checkin")
             return "already"
         break
     if auth_rejected and not auth_accepted:
-        log("token validity -> invalid（服务端状态端点 401/403）", tag="cred")
+        ctx.log("token validity -> invalid（服务端状态端点 401/403）", tag="cred")
         return "token_invalid"
     for path in cfg["checkin_paths"]:
-        code, text = post(base + path, token, uid, domain, headers)
-        log("checkin %s -> %s %s" % (path, code, text), tag="checkin")
+        code, text = ctx.post(base + path, token, uid, domain, headers)
+        ctx.log("checkin %s -> %s %s" % (path, code, text), tag="checkin")
         if code == 200:
-            _announce_success(text)
+            _announce_success(ctx, text)
             return "ok"
         if code in (401, 403):
             return "auth_failed"
@@ -393,13 +392,13 @@ def run_once(cfg, identity):
             payload = {}
         if code == 400 and (payload.get("code") == 10001
                             or "已签到" in (payload.get("msg") or "")):
-            log("skipped（今日已签到）", tag="checkin")
+            ctx.log("skipped（今日已签到）", tag="checkin")
             return "already (server confirmed)"
     return "error"
 
 
 
-def verify_checkin(cfg, identity):
+def verify_checkin(ctx, cfg, identity):
     """复核今日签到是否真实到账。
 
     客户端升级后服务端按设备令牌"当场受理、事后判定"，直发返回 200
@@ -415,11 +414,11 @@ def verify_checkin(cfg, identity):
     base = cfg["api_base"].rstrip("/")
     for attempt in (1, 2):
         for path in cfg["checkin_status_paths"]:
-            code, text = post(base + path, token, uid, domain,
+            code, text = ctx.post(base + path, token, uid, domain,
                               cfg.get("auth_headers"))
             if code != 200:
                 continue
-            data = _resp_data(text)
+            data = ctx._resp_data(text)
             if (data.get("today_checked_in") is True
                     and (data.get("today_credit") or 0) > 0):
                 return True
@@ -429,7 +428,7 @@ def verify_checkin(cfg, identity):
 
 
 
-def _retry_network(cfg):
+def _retry_network(ctx, cfg):
     """网络类失败（run_once 归为 error）的当日补跑。
 
     前 RETRY_MAX 次间隔 = 10min × 次数（10/20/.../60 分钟），之后每小时
@@ -443,36 +442,36 @@ def _retry_network(cfg):
     """
     attempt = 1
     while True:
-        wait = 10 * 60 * attempt if attempt <= RETRY_MAX else 60 * 60
+        wait = 10 * 60 * attempt if attempt <= ctx.RETRY_MAX else 60 * 60
         now = datetime.datetime.now()
         nxt_day = (now + datetime.timedelta(seconds=wait)).date()
         if nxt_day > now.date():
-            log("retry stopped: next attempt crosses day boundary", tag="sched")
-            _alert(APP_NAME,
+            ctx.log("retry stopped: next attempt crosses day boundary", tag="sched")
+            ctx._alert(APP_NAME,
                    "网络异常导致今日签到失败，次日定时将自动重试，"
                    "请检查网络后打开客户端使用补签卡。", "network")
             return ("error", None)
         time.sleep(wait)
         try:
             identity = credential_store.get_identity()
-            result = run_once(cfg, identity)
+            result = run_once(ctx, cfg, identity)
         except Exception as e:
-            log("retry %d ERROR %s: %s" % (attempt, type(e).__name__, e), tag="sched")
+            ctx.log("retry %d ERROR %s: %s" % (attempt, type(e).__name__, e), tag="sched")
             attempt += 1
             continue
-        log("retry %d -> %s" % (attempt, result), tag="sched")
-        balloon = globals().get("_tray_balloon")
+        ctx.log("retry %d -> %s" % (attempt, result), tag="sched")
+        balloon = ctx._tray_balloon
         if balloon:
             try:
                 balloon("网络重试", "第 %d 次重试：%s" % (attempt, result))
             except Exception as e:
-                log("retry balloon ERROR %s: %s" % (type(e).__name__, e), tag="misc")
+                ctx.log("retry balloon ERROR %s: %s" % (type(e).__name__, e), tag="misc")
         if result != "error":
             return (result, identity)
         attempt += 1
 
 
 
-def _checkin_tick(cfg, identity):
+def _checkin_tick(ctx, cfg, identity):
     """签到机会点：消费 run_once 结果并原样上抛（编排层 C″ 决定后续动作）。"""
-    return run_once(cfg, identity)
+    return run_once(ctx, cfg, identity)
