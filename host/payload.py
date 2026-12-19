@@ -21,19 +21,18 @@ from core.config import (BASE, RUNTIME_FILE, SCHEDULE, _read_cfg,
 from core.plugins import (PLUGIN_GRAPH, _discover_plugins, _topo_order,
                           _load_plugins)
 from core.orchestrator import _run, _renew_failed_alert
-from core.daemon import main
+from core.daemon import main as _daemon_main
 from core.plugin_spec import make_ctx
 
 
-def _make_runtime_ctx():
-    """从宿主注入的 globals 构造唯一 ctx（托盘 + 唤醒脉冲）。"""
-    return make_ctx(
+def main():
+    """无参启动入口（动态版 __main__ 与静态版 patch① 共用）。"""
+    _plugins._init()  # 加载插件（ctx 经调用参数下传，加载期无需）
+    _daemon_main(make_ctx(
         tray_notify=globals().get("_tray_notify"),
         tray_balloon=globals().get("_tray_balloon"),
-        cfg_wake=globals().get("_cfg_wake"),
-    )
+        cfg_wake=globals().get("_cfg_wake")))
 
 
 if __name__ == "__main__":
-    _plugins._init()  # 加载插件（ctx 经调用参数下传，加载期无需）
-    main(_make_runtime_ctx())
+    main()
