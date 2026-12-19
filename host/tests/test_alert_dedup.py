@@ -150,6 +150,88 @@ class RunRouteTests(unittest.TestCase):
         self.assertIn("ok", self._codes())
         self.assertNotIn("verify_missing", self._codes())
 
+    def test_verify_failure_logs_uncertain_trigger(self):
+        """verify 缺卡：收尾行 trigger -> uncertain，不得 trigger -> ok。"""
+        self.O._run("test")
+        msgs = [c.args[0] for c in self.mocks[4].call_args_list]
+        self.assertIn("trigger -> uncertain", msgs)
+        self.assertNotIn("trigger -> ok", msgs)
+
+    def test_uncertain_not_in_success_codes(self):
+        self.assertNotIn(self.O._UNCERTAIN, self.O._SUCCESS_CODES)
+        self.assertNotIn(self.O._UNCERTAIN, self.O._NEUTRAL_CODES)
+
+
+class RetryRouteTests(unittest.TestCase):
+    """补跑成功必复核：hook 一次性分派不得绕过 verify_checkin。"""
+
+    def _make(self, retry_result, verify_result):
+        from core import orchestrator as O
+        self.O = O
+
+        class Spec(object):
+            hooks = {"error": "_retry_network",
+                     "ok": "verify_checkin",
+                     "already (server confirmed)": "verify_checkin"}
+
+        self.verify = mock.Mock(return_value=verify_result)
+        self.retry = mock.Mock(return_value=retry_result)
+        primary = mock.Mock(return_value="error")
+        graph = [{
+            "spec": Spec(),
+            "phase": "primary",
+            "ticks": [(primary, "checkin_enabled")],
+            "hook_fns": {"_retry_network": self.retry,
+                         "verify_checkin": self.verify},
+        }]
+        self.mock_log = mock.patch.object(O, "log").start()
+        self.addCleanup(self.mock_log.stop)
+        patchers = [
+            mock.patch.object(O, "_read_cfg", return_value={}),
+            mock.patch.object(O.credential_store, "get_identity",
+                              return_value=("t", "u", "d")),
+            mock.patch.object(O, "_switch_on", return_value=True),
+            mock.patch.object(O, "_plugins", mock.Mock(PLUGIN_GRAPH=graph)),
+            mock.patch.object(O, "_alert"),
+            mock.patch.object(O, "_note_outcome"),
+        ]
+        for p in patchers:
+            p.start()
+            self.addCleanup(p.stop)
+
+    def _triggers(self):
+        return [c.args[0] for c in self.mock_log.call_args_list
+                if c.args and "trigger ->" in c.args[0]]
+
+    def test_retry_ok_verify_missing_marks_uncertain(self):
+        """补跑返回 ok 但活动日历缺卡 → trigger -> uncertain，且已复核。"""
+        self._make("ok", False)
+        self.O._run("test")
+        self.assertEqual(self.verify.call_count, 1)
+        self.assertIn("trigger -> uncertain", self._triggers())
+        self.assertNotIn("trigger -> ok", self._triggers())
+
+    def test_retry_ok_verify_ok_marks_ok(self):
+        """补跑返回 ok 且复核通过 → trigger -> ok。"""
+        self._make("ok", True)
+        self.O._run("test")
+        self.assertEqual(self.verify.call_count, 1)
+        self.assertIn("trigger -> ok", self._triggers())
+
+    def test_retry_already_also_verifies(self):
+        """补跑返回 already（裸码）也走复核（回退 ok hook 的 verify）。"""
+        self._make("already", True)
+        self.O._run("test")
+        self.assertEqual(self.verify.call_count, 1)
+        self.assertIn("trigger -> already", self._triggers())
+
+    def test_retry_error_no_verify(self):
+        """补跑全失败返回 error → 不复核，收尾 trigger -> error。"""
+        self._make("error", True)
+        self.O._run("test")
+        self.assertEqual(self.verify.call_count, 0)
+        self.assertIn("trigger -> error", self._triggers())
+
 
 class RenewAlertUnchangedTests(unittest.TestCase):
     """续签告警去重语义原样保留，不纳入连续计数。"""

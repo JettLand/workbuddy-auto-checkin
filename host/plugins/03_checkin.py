@@ -430,39 +430,45 @@ def verify_checkin(cfg, identity):
 
 
 def _retry_network(cfg):
-    """网络类失败（run_once 归为 error）的当日有限重试。
+    """网络类失败（run_once 归为 error）的当日补跑。
 
-    间隔 = 10min * 重试次数（10/20/.../60 分钟，累计约 3.5h），与阁主
-    2026-11-25 裁定一致。等待将跨过下一定时点时提前让位——定时触发
-    会带状态预检重新尝试，等价于重试。全部失败发置顶告警；阁主点掉
-    弹窗后主循环恢复，next_run_at() 已过即自动补签。
+    前 RETRY_MAX 次间隔 = 10min × 次数（10/20/.../60 分钟），之后每小时
+    重试一次，直到下一次等待会跨过自然日 00:00 才终止：跨日时日志 +
+    置顶告警后返回 error，留待次日定时轮接管。中间每次重试只记日志 +
+    轻量气泡，不弹窗。无界循环，出口仅「重试成功 / 跨日终止」两条。
 
-    每次重试重新取凭证（间隔 10~60 分钟，期间客户端可能刷新登录态），
-    与原 run_once 自取凭证语义一致；仅同一轮内的 run_once↔verify 复用
-    _run 注入的凭证（#2 收敛范围）。
+    每次重试重新取凭证（期间客户端可能刷新登录态），与原 run_once 自取
+    凭证语义一致；仅同一轮内的 run_once↔verify 复用 _run 注入的凭证。
     """
-    for attempt in range(1, RETRY_MAX + 1):
-        wait = 10 * 60 * attempt
-        nxt = next_run_at(cfg)  # 复审补：让位判断基于可配置签到时点
-        if (datetime.datetime.now()
-                + datetime.timedelta(seconds=wait)) >= nxt:
-            log("retry aborted: next schedule %s 落在等待窗口内"
-                % nxt.strftime("%Y-%m-%d %H:%M:%S"), tag="sched")
-            return None
+    attempt = 1
+    while True:
+        wait = 10 * 60 * attempt if attempt <= RETRY_MAX else 60 * 60
+        now = datetime.datetime.now()
+        nxt_day = (now + datetime.timedelta(seconds=wait)).date()
+        if nxt_day > now.date():
+            log("retry stopped: next attempt crosses day boundary", tag="sched")
+            _alert(APP_NAME,
+                   "网络异常导致今日签到失败，次日定时将自动重试，"
+                   "请检查网络后打开客户端使用补签卡。", "network")
+            return "error"
         time.sleep(wait)
         try:
             identity = credential_store.get_identity()
             result = run_once(cfg, identity)
         except Exception as e:
             log("retry %d ERROR %s: %s" % (attempt, type(e).__name__, e), tag="sched")
+            attempt += 1
             continue
         log("retry %d -> %s" % (attempt, result), tag="sched")
+        balloon = globals().get("_tray_balloon")
+        if balloon:
+            try:
+                balloon("网络重试", "第 %d 次重试：%s" % (attempt, result))
+            except Exception as e:
+                log("retry balloon ERROR %s: %s" % (type(e).__name__, e), tag="misc")
         if result != "error":
             return result
-    _alert(APP_NAME,
-           "网络异常导致今日签到失败（已重试 %d 次），请检查网络后"
-           "重启本程序补签，或打开客户端使用补签卡。" % RETRY_MAX, "network")
-    return "error"
+        attempt += 1
 
 
 

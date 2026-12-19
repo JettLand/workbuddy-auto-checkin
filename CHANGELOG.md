@@ -4,6 +4,17 @@
 
 ---
 
+## v5.6.0（2026-12-19）
+
+**横评三项补强 + 补跑成功复核补盲（同轮收口）**
+
+- **补跑窗口延到跨日**：`plugins/03_checkin.py::_retry_network` 由固定 6 次（10/20/…/60min）改为无界循环——前 6 次仍 `10min × 次数`，第 7 次起每小时重试；下一次等待会跨过自然日 00:00 时记日志 + 置顶告警后终止，留待次日定时轮接管。中间每次重试只记日志 + 轻量气泡、不弹窗（复用 `_tray_balloon`，`_alert` 仅跨日一次）。跨日边界裁定为**自然日 00:00**（非签到时点），旧 `next_run_at` 让位判断整体退役；终止文案改为不写死次数的中性表述。
+- **uncertain 结果态**：`core/orchestrator.py` 新增 `_UNCERTAIN`，verify 活动日历缺卡时收尾行由 `trigger -> ok` 改为 `trigger -> uncertain`，`_note_outcome("verify_missing")` 阈值收敛与恢复留痕不变；不为成功码、下游无值消费，幂等不受影响。
+- **补跑成功必复核（复审补盲）**：hook 一次性分派原本使补跑返回的 ok/already 绕过 verify_checkin。抽出模块级 `_do_verify(cfg, identity, fn)` 作单一真源，首次 ok 复核与补跑成功复核共用；补跑返回成功码（含 `already`）也复核，缺卡即 `trigger -> uncertain`，不再误报成功。
+- **协作式阶段预算看门狗**：`ROUND_BUDGET_S=900`（保守初值，按 daemon.log 实测调整，属易漂移参数不写 README）；单调时钟在 guard 后 / probe 后 / settle-normal 每个 tick 前做活跃耗时检查，超限记日志 + 告警后跳过剩余阶段（fail-safe，签到主链已登记不受影响）。补跑近一天等待段显式豁免（返回后重置起点）。看门狗检查点不插在 primary 结果分派与登记之间（含补跑调用前）——否则 error 路径会漏登记；进入补跑前的耗时已由 guard/probe 后检查点覆盖。Windows 无 `SIGALRM`，信号闹钟方案出局；看门狗线程无法强杀且与补跑长等待冲突，故取协作式阶段预算。单点 I/O 超时仍由既有 socket timeout 兜底。
+- **验证**：新增 `test_retry_window.py`（8 条）、`test_watchdog.py`（9 条，含 error 漏登记回归），扩充 `test_alert_dedup.py`（含补跑复核 6 条）；全量回归 + compileall + AST 红线机检通过，`trigger ->` 调用点仍恰 5 处，daemon.log 零污染。
+- **边界留痕**：README 横评顺带发现的两处表述漂移（doctor 内联描述、host.log 架构图）不在本批复范围，本次未改、留后续裁定；分享版 exe 未重建（白名单 36 / patch 锚点 13 未变，构筑脚本无需改）。
+
 ## v5.5.5（2026-12-19）
 
 **新增首启功能完整性自检（运行期 POST 机制）**
