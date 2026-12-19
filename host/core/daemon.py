@@ -38,7 +38,7 @@ def main():
                 fmt = "%02d:%02d"
                 log("签到时间已修改：%s -> %s，重排下次运行"
                     % ("/".join(fmt % t for t in old_sched),
-                       "/".join(fmt % t for t in new_sched)), "sched", tag="misc")
+                       "/".join(fmt % t for t in new_sched)), tag="misc")
                 cfg = new_cfg
                 target = next_run_at(cfg)
                 log("next run at " + target.strftime("%Y-%m-%d %H:%M:%S"), tag="sched")

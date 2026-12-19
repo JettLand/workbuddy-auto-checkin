@@ -11,6 +11,8 @@
 - **缘起**：阁主质疑通用日志模块 `core/logging.py` 用业务词表（checkin/redeem/activation/turing/identity/renew…）猜标签属架构耦合，裁定治本重构；并补两条诉求：登录令牌读取失败只发日志无弹窗、`startup trigger -> already` 后无人读说明。
 - **修法**：删除 `_TAG_RULES` / `_TAG_CONTAINS` / `_infer_tag` 词表与推断回退，`log(msg, tag)` 改为 tag 必填、84 处存量调用逐处显式声明（归类逐条零漂移，9 处 misc 保持 misc）；`payload.py` 同步移除死 re-export。令牌读取失败（`get_identity()` 主路径与 force 重取两处）改为记 `tag="cred"` 日志 + 即时弹窗，独立于连续失败收敛、不产生 result 码；`already` / `already (server confirmed)` 出口补一条 `tag="sched"` 人读 skipped 日志。README 标签枚举补全 `alert`/`misc` 两项（以代码为唯一真源）。
 - **验证**：AST 归类探针对 84 存量逐条零漂移、MISC=9、全部显式 tag、退役符号归零；常驻 `test_log_tag` 只守结构（全显式 tag + 符号归零 + `__all__` 非空，不绑具体 tag 值）；模块化机检 `test_modularity` 全绿（M1–M8 / R1–R17 / V5）；全套回归绿、daemon.log 测试前后哈希一致。
+- **复核补正（同版内）**：`already` skipped 文案收敛为 `skipped（今日已签到）`（去 trigger 前缀，贴合 tagged skipped 范式）；修复 `daemon.py`「签到时间已修改」行 `log(msg, "sched", tag="misc")` 的位置+关键字双重 tag 绑定（必填签名下必抛 `TypeError`），保留 `tag="misc"` 归类零漂移；`test_log_tag` 新增 `test_no_duplicate_tag_binding` 常驻护栏堵住该盲区。
+- **日志职责归位（同版内，阁主裁定按功能/语义划模块；覆盖上文 `tag="sched"` 表述）**：`already` 两码的 skipped 人读日志改由签到模块 `03_checkin.py` 自报——状态端点 `today_checked_in=True`（`:376`）与 POST 400/10001「已签到」（`:395`）各补一条 `log("skipped（今日已签到）", tag="checkin")`，与 `【签到成功】` / `checkin ->` 同属签到层；删除 `orchestrator.py:_run` 原代打段，编排层回归纯调度（只留 `trigger -> %s`）。测试由 `test_alert_dedup.AlreadySkipLogTests`（编排层 mock）迁至 `test_behavior.CheckinSkipLogTests`（插件层 `run_once` 注入验证，覆盖两码 + ok 不误报）。源码调用点归类 `[sched]-1 / [checkin]+2`，运行时单次仅命中一码。全套 113/113 绿。
 
 ## v5.4.0（2026-12-19）
 

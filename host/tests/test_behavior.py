@@ -436,5 +436,74 @@ class ActivationScoreGateTests(unittest.TestCase):
         self.assertNotIn("→", checks[0])
 
 
+class CheckinSkipLogTests(unittest.TestCase):
+    """已签到跳过由签到模块自报：already 两码各一条 [checkin] skipped；ok 不追加。"""
+
+    def setUp(self):
+        import runpy
+        from core.plugin_spec import make_ctx
+        g = runpy.run_path(os.path.join(HOST, "plugins", "03_checkin.py"),
+                           init_globals=vars(make_ctx()).copy())
+        self.g = g["run_once"].__globals__
+        self.emitted = []
+
+        def rec(msg, tag=None):
+            self.emitted.append((tag, msg))
+
+        self.patchers = [
+            mock.patch.dict(self.g, {
+                "log": rec,
+                "_token_expiry_info": lambda cfg: (None, None),
+                "device_token": lambda cfg: "dt",
+                "checkin_headers": lambda cfg, dt: {"X-Device-Token": dt},
+            }),
+            mock.patch.object(self.g["credential_store"],
+                              "_LAST_IDENTITY_SOURCE", "test", create=True),
+        ]
+        for p in self.patchers:
+            p.start()
+            self.addCleanup(p.stop)
+        self.cfg = {
+            "api_base": "https://x/v2",
+            "checkin_status_paths": ["/status"],
+            "checkin_paths": ["/checkin"],
+            "auth_headers": {},
+        }
+
+    def _skips(self):
+        return [(t, m) for t, m in self.emitted
+                if "skipped（今日已签到）" in m]
+
+    def _run_with(self, responses):
+        with mock.patch.dict(self.g, {"post": mock.Mock(side_effect=responses)}):
+            return self.g["run_once"](self.cfg, ("t", "u", "d"))
+
+    def test_status_confirmed_already_emits_checkin_skip(self):
+        """状态端点 today_checked_in=True → already，签到模块自报 [checkin] skipped。"""
+        result = self._run_with([(200, '{"data":{"today_checked_in":true}}')])
+        self.assertEqual(result, "already")
+        self.assertEqual(self._skips(),
+                         [("checkin", "skipped（今日已签到）")])
+
+    def test_post_confirmed_already_emits_checkin_skip(self):
+        """POST 400/10001 已签到 → server confirmed，同样由签到模块自报。"""
+        result = self._run_with([
+            (404, "{}"),
+            (400, '{"code":10001,"msg":"已签到"}'),
+        ])
+        self.assertEqual(result, "already (server confirmed)")
+        self.assertEqual(self._skips(),
+                         [("checkin", "skipped（今日已签到）")])
+
+    def test_ok_emits_no_skip(self):
+        """签到成功不产生 skipped，避免误报。"""
+        result = self._run_with([
+            (404, "{}"),
+            (200, '{"credit":1,"streak_days":2}'),
+        ])
+        self.assertEqual(result, "ok")
+        self.assertEqual(self._skips(), [])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

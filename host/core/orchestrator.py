@@ -140,9 +140,6 @@ def _run(trigger):
         if pfn and _switch_on(cfg, psw):
             result = pfn(cfg, identity)
         log("%s trigger -> %s" % (trigger, result), tag="sched")
-        # 已签到幂等跳过：补一条人读日志，解释 already 的实际含义。
-        if result in ("already", "already (server confirmed)"):
-            log("%s 已签到跳过：今日已签到，无需重复签到" % trigger, tag="sched")
 
         # 401 回跳：token_invalid 且前置未成功换发 → 内置动作 force 一次
         h401 = hooks.get("token_invalid")

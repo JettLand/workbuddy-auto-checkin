@@ -265,56 +265,5 @@ class IdentityFailureAlertTests(unittest.TestCase):
         self.assertEqual((self.O._CONSEC_FAILS, self.O._FAIL_ALERTED), (0, False))
 
 
-class AlreadySkipLogTests(unittest.TestCase):
-    """已签到幂等跳过：already 两码追加 sched 人读日志，ok 不追加。"""
-
-    def setUp(self):
-        from core import orchestrator as O
-        self.O = O
-        self.pfn = mock.Mock()
-        self.spec = type("Spec", (), {"hooks": {}})
-        graph = [{
-            "spec": self.spec(),
-            "phase": "primary",
-            "ticks": [(self.pfn, "checkin_enabled")],
-            "hook_fns": {},
-        }]
-        self.patchers = [
-            mock.patch.object(O, "_read_cfg", return_value={}),
-            mock.patch.object(O.credential_store, "get_identity",
-                              return_value=("t", "u", "d")),
-            mock.patch.object(O, "_switch_on", return_value=True),
-            mock.patch.object(O._plugins, "PLUGIN_GRAPH", graph, create=True),
-            mock.patch.object(O, "log"),
-            mock.patch.object(O, "_alert"),
-            mock.patch.object(O, "_note_outcome"),
-        ]
-        self.mocks = [p.start() for p in self.patchers]
-        for p in self.patchers:
-            self.addCleanup(p.stop)
-        self.m_log = self.mocks[4]
-
-    def _skip_logged(self):
-        return [c for c in self.m_log.call_args_list
-                if c.args and "已签到跳过" in str(c.args[0])]
-
-    def test_already_appends_skip_log_with_sched_tag(self):
-        self.pfn.return_value = "already"
-        self.O._run("startup")
-        hits = self._skip_logged()
-        self.assertEqual(len(hits), 1)
-        self.assertEqual(hits[0].kwargs.get("tag"), "sched")
-
-    def test_already_server_confirmed_appends_skip_log(self):
-        self.pfn.return_value = "already (server confirmed)"
-        self.O._run("startup")
-        self.assertEqual(len(self._skip_logged()), 1)
-
-    def test_ok_does_not_append_skip_log(self):
-        self.pfn.return_value = "ok"
-        self.O._run("startup")
-        self.assertEqual(len(self._skip_logged()), 0)
-
-
 if __name__ == "__main__":
     unittest.main()

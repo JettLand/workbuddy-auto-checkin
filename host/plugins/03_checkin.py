@@ -373,6 +373,7 @@ def run_once(cfg, identity):
         if data.get("active") is False:
             return "inactive"
         if data.get("today_checked_in") is True:
+            log("skipped（今日已签到）", tag="checkin")
             return "already"
         break
     if auth_rejected and not auth_accepted:
@@ -392,6 +393,7 @@ def run_once(cfg, identity):
             payload = {}
         if code == 400 and (payload.get("code") == 10001
                             or "已签到" in (payload.get("msg") or "")):
+            log("skipped（今日已签到）", tag="checkin")
             return "already (server confirmed)"
     return "error"
 

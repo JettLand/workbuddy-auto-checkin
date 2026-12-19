@@ -42,6 +42,21 @@ class LogTagStructureTests(unittest.TestCase):
                         missing.append("%s:%s" % (rel, n.lineno))
         self.assertEqual(missing, [], "缺显式 tag 的 log() 调用: %s" % missing)
 
+    def test_no_duplicate_tag_binding(self):
+        """tag 只能由关键字显式声明；位置+关键字双重绑定在必填签名下抛 TypeError。"""
+        dup = []
+        for path in _production_py_files():
+            rel = os.path.relpath(path, HOST).replace("\\", "/")
+            if rel == "core/logging.py":
+                continue
+            tree = ast.parse(open(path, encoding="utf-8").read(), filename=path)
+            for n in ast.walk(tree):
+                if (isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
+                        and n.func.id == "log"):
+                    if len(n.args) >= 2 and any(k.arg == "tag" for k in n.keywords):
+                        dup.append("%s:%s" % (rel, n.lineno))
+        self.assertEqual(dup, [], "tag 双重绑定的 log() 调用: %s" % dup)
+
     def test_retired_symbols_absent(self):
         for sym in ("_infer_tag", "_TAG_RULES", "_TAG_CONTAINS"):
             hits = []
