@@ -235,6 +235,100 @@ class RetryRouteTests(unittest.TestCase):
         self.assertIn("trigger -> error", self._triggers())
 
 
+class RetrySecondDispatchTests(unittest.TestCase):
+    """F1/F2：补跑结果码二次分派、401 force 单一复用、凭证随结果走。"""
+
+    def _setup(self, retry_result, *, with_force=False, rerun="ok"):
+        from core import orchestrator as O
+        self.O = O
+        main_id = ("m", "a", "in")
+        retry_id = ("r", "e", "try")
+        self.main_id, self.retry_id = main_id, retry_id
+
+        hooks = {"error": "_retry_network", "ok": "verify_checkin",
+                 "already": "verify_checkin"}
+        guard_nodes = []
+        if with_force:
+            hooks["token_invalid"] = "__force_renew_and_rerun__"
+            self.guard = mock.Mock(return_value="success")
+            guard_nodes.append({
+                "spec": type("S", (), {"hooks": {
+                    "token_invalid": "__force_renew_and_rerun__"}})(),
+                "phase": "guard", "ticks": [(self.guard, "renewal_enabled")],
+                "hook_fns": {}})
+        if with_force:
+            self.primary = mock.Mock(side_effect=["error", rerun])
+        else:
+            self.primary = mock.Mock(return_value="error")
+        self.verify = mock.Mock(return_value=True)
+        self.retry = mock.Mock(return_value=(retry_result, retry_id))
+        primary_node = {
+            "spec": type("S", (), {"hooks": hooks})(),
+            "phase": "primary", "ticks": [(self.primary, "checkin_enabled")],
+            "hook_fns": {"_retry_network": self.retry,
+                         "verify_checkin": self.verify}}
+
+        patchers = [
+            mock.patch.object(O, "log"),
+            mock.patch.object(O, "_alert"),
+            mock.patch.object(O, "_note_outcome"),
+            mock.patch.object(O, "_read_cfg", return_value={}),
+            mock.patch.object(O.credential_store, "get_identity",
+                              side_effect=[main_id] + [retry_id] * 5),
+            mock.patch.object(O, "_switch_on", return_value=True),
+            mock.patch.object(O, "_plugins",
+                              mock.Mock(PLUGIN_GRAPH=guard_nodes + [primary_node])),
+        ]
+        mocks = [p.start() for p in patchers]
+        for p in patchers:
+            self.addCleanup(p.stop)
+        self.mock_log, _, self.mock_note = mocks[0], mocks[1], mocks[2]
+
+    def _triggers(self):
+        return [c.args[0] for c in self.mock_log.call_args_list
+                if c.args and "trigger ->" in c.args[0]]
+
+    def _force_calls(self):
+        return [c for c in self.guard.call_args_list
+                if c.kwargs.get("force") is True]
+
+    def test_retry_token_invalid_reuses_force_and_reruns(self):
+        """补跑带回 token_invalid → 走主链同一 force 换发重跑，只一次。"""
+        self._setup("token_invalid", with_force=True, rerun="ok")
+        self.O._run("test")
+        self.assertEqual(len(self._force_calls()), 1)   # force 仅一次
+        self.assertTrue(any("trigger rerun" in (c.args[0] if c.args else "")
+                            for c in self.mock_log.call_args_list))
+        self.assertEqual(self.verify.call_count, 1)     # 重跑成功也复核
+        self.assertIn("trigger -> ok", self._triggers())
+
+    def test_retry_token_invalid_no_second_force(self):
+        """force 重跑仍是 token_invalid 时不再 force（防互相递归）。"""
+        self._setup("token_invalid", with_force=True, rerun="token_invalid")
+        self.O._run("test")
+        self.assertEqual(len(self._force_calls()), 1)
+        codes = [c.args[0] for c in self.mock_note.call_args_list]
+        self.assertIn("token_invalid", codes)
+
+    def test_retry_auth_failed_has_alert_text_and_count(self):
+        """补跑带回 auth_failed → 同口径文案 + 计数（文案单一源）。"""
+        self._setup("auth_failed")
+        self.O._run("test")
+        codes = [c.args for c in self.mock_note.call_args_list]
+        self.assertIn("auth_failed", [c[0] for c in codes])
+        auth = next(c for c in codes if c[0] == "auth_failed")
+        self.assertTrue(auth[1], "auth_failed 须带告警文案")  # 文案同源
+        self.assertEqual(auth[2], "consec auth")
+        self.assertEqual(self.verify.call_count, 0)
+
+    def test_retry_ok_verify_uses_retry_identity(self):
+        """F2：补跑成功复核用补跑那次的凭证，而非主链旧凭证。"""
+        self._setup("ok")
+        self.O._run("test")
+        self.assertEqual(self.verify.call_count, 1)
+        self.assertEqual(self.verify.call_args[0][1], self.retry_id)
+
+
 class RenewAlertUnchangedTests(unittest.TestCase):
     """续签告警去重语义原样保留，不纳入连续计数。"""
 

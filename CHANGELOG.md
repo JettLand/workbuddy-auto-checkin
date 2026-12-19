@@ -4,6 +4,16 @@
 
 ---
 
+## v5.6.1（2026-12-19）
+
+**补跑结果码二次分派 + 凭证对齐 + 测试卫生（自评 F1/F2/F4 治本收口）**
+
+- **F1 补跑结果码二次分派**：`_retry_network` 返回的 `token_invalid` / `auth_failed` 原先因 hook 分派在补跑前一次性完成而绕过处置——无告警文案（阈值 3 弹窗永不触发）、401 force 换发重跑也不生效。本次把 401 force 动作本体抽成模块级 `_force_renew_and_rerun`（主链与补跑共用同一份实现，落实阁主「复用主链、不重复造轮子」裁定），补跑带回 `token_invalid` 时走同一 force 换发重跑；`auth_failed` 补齐同口径文案 + 计数。告警文案收敛到 `_ALERT_TEXT` + `_note_result` 单一真源（含主链原内联文案）。`force_done` 防重入标记保证 force 至多一次，杜绝 force↔补跑互相递归；二次分派不新增派工/早退留痕点，`trigger ->` 调用点仍恰 5 处。
+- **F2 补跑凭证对齐**：`_retry_network` 返回契约由单值改为 `(result, identity)`，identity 为真正完成本次签到所用的凭证（跨日终止为 `("error", None)`）；补跑成功（含 force 重跑成功）复核改用该凭证，避免等待期间登录态刷新后旧令牌误判 `uncertain`。插件 docstring 同步订正。
+- **F4 测试卫生**：阁主裁定「已发现的问题搁置容易忽略」，纳入本轮——`test_log_tag.py` / `test_modularity.py` / `test_plugin_failure.py` 共 16 处裸 `open()` 改上下文管理器，全量测试在 `-W error::ResourceWarning` 严格模式下零告警。
+- **验证**：新增 `test_alert_dedup.RetrySecondDispatchTests`（4 条：force 复用不循环、auth_failed 文案+计数、verify 凭证来源、仍失效不二次 force）与 `test_retry_window` 插件透传 1 条；基线 178 → 全量 183 用例 OK，compileall + `git diff --check` + AST 红线机检全绿，daemon.log 零污染。
+- **构筑**：`PATCH_RULES` 13 条锚点与 `PY_FILES` 36 白名单均未命中改动符号，构筑规则零改；分享版按新源码重建（版本真源 `defaults.APP_VERSION` v5.6.0 → v5.6.1）。
+
 ## v5.6.0（2026-12-19）
 
 **横评三项补强 + 补跑成功复核补盲（同轮收口）**

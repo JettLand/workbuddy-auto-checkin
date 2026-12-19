@@ -168,7 +168,8 @@ class GlobalSentinelInitTests(unittest.TestCase):
                     continue
                 p = os.path.join(dp, fn)
                 rel = os.path.relpath(p, host).replace(os.sep, "/")
-                tree = ast.parse(open(p, encoding="utf-8").read(), filename=p)
+                with open(p, encoding="utf-8") as fh:
+                    tree = ast.parse(fh.read(), filename=p)
                 top = set()
                 star = False
                 for n in tree.body:

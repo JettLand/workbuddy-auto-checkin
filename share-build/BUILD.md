@@ -64,7 +64,7 @@ PY="<装了 nuitka + zstandard + cryptography 的 Python 解释器绝对路径>"
 
 ## 六、验证状态与边界
 
-- 机检 `host/tests/test_share_build.py` 10 项：白名单精确性、插件动态发现（排除 field_probe／纳入 buddy_box／import 串无硬编码）、排除开发测试脚本、包标记处理、锚点真源命中、无 config 依赖、onefile 运行时基准护栏命中/注释豁免、settings 自启动锚点在白名单、临时目录跑 sync+patch 验证 runpy 清零与 buddy_box 落盘、分享版 host.log 剔除（no-op patch）；全量用例数随版本演进，以 `unittest discover` 实跑为准（本版 178）。
+- 机检 `host/tests/test_share_build.py` 10 项：白名单精确性、插件动态发现（排除 field_probe／纳入 buddy_box／import 串无硬编码）、排除开发测试脚本、包标记处理、锚点真源命中、无 config 依赖、onefile 运行时基准护栏命中/注释豁免、settings 自启动锚点在白名单、临时目录跑 sync+patch 验证 runpy 清零与 buddy_box 落盘、分享版 host.log 剔除（no-op patch）；全量用例数随版本演进，以 `unittest discover` 实跑为准（本版 183）。
 - fail-closed：`patch` 13 处锚点全命中、任何缺失/次数不符即停；patch 后扫描参与编译模块无 `runpy.run_path` 残留。
 - onefile 运行时基准护栏：`verify` 扫描参与编译模块的代码行（剔除 `#` 注释），凡裸用 `sys.executable` / `sys.frozen` / `getattr(sys, "frozen")` 即 FAIL——治本防复发，杜绝未来新增模块再次把「临时解释器 / 恒 False 的冻结标志」用于路径或命令推导。机检 `test_T5b` 覆盖命中与注释豁免，`test_T6` 覆盖 patch 后 `settings.py` 无裸用且 verify PASS。
 - 源码态结构探针：stub 替换凭证依赖后 import patch 后 `core.plugins`，确认 `PLUGIN_GRAPH` 产出 4 插件（含 buddy_box）、拓扑正确、13 底座符号注入（含 `RETRY_MAX`）——证明静态化非空壳。

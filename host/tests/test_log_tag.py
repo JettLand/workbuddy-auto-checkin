@@ -34,7 +34,8 @@ class LogTagStructureTests(unittest.TestCase):
             rel = os.path.relpath(path, HOST).replace("\\", "/")
             if rel == "core/logging.py":
                 continue  # log 定义本身不计
-            tree = ast.parse(open(path, encoding="utf-8").read(), filename=path)
+            with open(path, encoding="utf-8") as f:
+                tree = ast.parse(f.read(), filename=path)
             for n in ast.walk(tree):
                 if (isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
                         and n.func.id == "log"):
@@ -49,7 +50,8 @@ class LogTagStructureTests(unittest.TestCase):
             rel = os.path.relpath(path, HOST).replace("\\", "/")
             if rel == "core/logging.py":
                 continue
-            tree = ast.parse(open(path, encoding="utf-8").read(), filename=path)
+            with open(path, encoding="utf-8") as f:
+                tree = ast.parse(f.read(), filename=path)
             for n in ast.walk(tree):
                 if (isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
                         and n.func.id == "log"):
@@ -61,14 +63,16 @@ class LogTagStructureTests(unittest.TestCase):
         for sym in ("_infer_tag", "_TAG_RULES", "_TAG_CONTAINS"):
             hits = []
             for path in _production_py_files():
-                src = open(path, encoding="utf-8").read()
+                with open(path, encoding="utf-8") as f:
+                    src = f.read()
                 if sym in src:
                     hits.append(os.path.relpath(path, HOST))
             self.assertEqual(hits, [], "%s 残留于: %s" % (sym, hits))
 
     def test_logging_all_exports_only_log(self):
         path = os.path.join(HOST, "core", "logging.py")
-        tree = ast.parse(open(path, encoding="utf-8").read(), filename=path)
+        with open(path, encoding="utf-8") as f:
+            tree = ast.parse(f.read(), filename=path)
         exported = None
         for n in tree.body:
             if isinstance(n, ast.Assign) and any(

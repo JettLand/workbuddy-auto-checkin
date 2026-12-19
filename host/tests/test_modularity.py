@@ -33,7 +33,8 @@ def _path(mod):
 
 
 def _tree(mod):
-    return ast.parse(open(_path(mod), encoding="utf-8").read())
+    with open(_path(mod), encoding="utf-8") as f:
+        return ast.parse(f.read())
 
 
 def _local_deps(mod):
@@ -69,7 +70,8 @@ class TestModularity(unittest.TestCase):
     def test_m2_size(self):
         """M2: 模块 ≤ 400 行；单函数 ≤ 180 行。"""
         for mod in ALL_MODULES:
-            lines = len(open(_path(mod), encoding="utf-8").read().splitlines())
+            with open(_path(mod), encoding="utf-8") as f:
+                lines = len(f.read().splitlines())
             self.assertLessEqual(lines, 400, "%s %d 行 > 400" % (mod, lines))
             for n in _tree(mod).body:
                 if isinstance(n, ast.FunctionDef):
@@ -139,7 +141,8 @@ class TestModularity(unittest.TestCase):
                          "config.json 应已删除")
         runtime = {}
         if os.path.isfile(C.RUNTIME_FILE):
-            runtime = json.load(open(C.RUNTIME_FILE, encoding="utf-8-sig"))
+            with open(C.RUNTIME_FILE, encoding="utf-8-sig") as f:
+                runtime = json.load(f)
         expected = dict(DEFAULT_CONFIG)
         expected.update(runtime)  # 运行时覆盖层最终优先
         cfg = C._read_cfg()
@@ -175,25 +178,30 @@ class TestModularity(unittest.TestCase):
     def test_m8_thin_entry(self):
         """M8: payload.py ≤ 40 行、tray_host.py ≤ 60 行（薄入口含 re-export 清单）。"""
         for name, cap in (("payload.py", 40), ("tray_host.py", 60)):
-            n = len(open(os.path.join(HOST, name), encoding="utf-8").read().splitlines())
+            with open(os.path.join(HOST, name), encoding="utf-8") as f:
+                n = len(f.read().splitlines())
             self.assertLessEqual(n, cap, "%s %d 行 > %d" % (name, n, cap))
 
     def test_r5_settings_text_and_wake(self):
         """R5: 设置文案逐字 + cfg_wake 置位保留。"""
-        src = open(os.path.join(HOST, "gui", "settings.py"), encoding="utf-8").read()
+        with open(os.path.join(HOST, "gui", "settings.py"), encoding="utf-8") as f:
+            src = f.read()
         self.assertIn('_state["cfg_wake"].set()', src)
         self.assertIn("设置已保存，即时生效", src)
 
     def test_r1_ticon_regex(self):
         """R1: TICON_B64 正则命中恰好 1 处。"""
         import re
-        s = open(os.path.join(HOST, "tray_host.py"), encoding="utf-8").read()
+        with open(os.path.join(HOST, "tray_host.py"), encoding="utf-8") as f:
+            s = f.read()
         self.assertEqual(len(re.findall(r'TICON_B64\s*=\s*\(\s*"([^"]+)"', s)), 1)
 
     def test_r2_wndproc_four(self):
         """R2: 四个 @WNDPROC 回调分布在 gui 包。"""
-        n = sum(open(_path("gui." + m), encoding="utf-8").read().count("@WNDPROC")
-                for m in GUI_MODULES)
+        n = 0
+        for m in GUI_MODULES:
+            with open(_path("gui." + m), encoding="utf-8") as f:
+                n += f.read().count("@WNDPROC")
         self.assertEqual(n, 4, "@WNDPROC 总数 %d != 4" % n)
 
     def test_r6_icon_injection_closure(self):
@@ -386,8 +394,8 @@ class TestModularity(unittest.TestCase):
         """
         # config.json 已删除：入口/必需清单内联于 boot.py。禁止 import boot
         # （其顶层 runpy.run_path 会拉起整个程序），改用 AST 静态取值。
-        boot_tree = ast.parse(open(os.path.join(HOST, "boot.py"),
-                                   encoding="utf-8").read())
+        with open(os.path.join(HOST, "boot.py"), encoding="utf-8") as f:
+            boot_tree = ast.parse(f.read())
         boot_anchors = {}
         for node in boot_tree.body:
             if isinstance(node, ast.Assign) and len(node.targets) == 1 \
@@ -438,7 +446,8 @@ class TestModularity(unittest.TestCase):
             self.assertFalse(hasattr(O, sym), "%s 应退役（D7）" % sym)
         # 四插件不得再用 META
         for f in sorted(glob.glob(os.path.join(HOST, "plugins", "*.py"))):
-            src = open(f, encoding="utf-8").read()
+            with open(f, encoding="utf-8") as fh:
+                src = fh.read()
             self.assertNotIn("\nMETA =", src, "%s 不得用 META（D4）" % f)
             self.assertIn("\nSPEC = PluginSpec(", src, "%s 须用 SPEC" % f)
 
@@ -499,8 +508,8 @@ class TestModularity(unittest.TestCase):
         冻结态 exe 启动即 ImportError 的盲区（机检此前只扫 gui/core 内部）。
         """
         for entry in ("tray_host.py", "payload.py"):
-            tree = ast.parse(open(os.path.join(HOST, entry),
-                                  encoding="utf-8").read())
+            with open(os.path.join(HOST, entry), encoding="utf-8") as f:
+                tree = ast.parse(f.read())
             for node in ast.walk(tree):
                 if not isinstance(node, ast.ImportFrom) or not node.module:
                     continue
@@ -513,7 +522,8 @@ class TestModularity(unittest.TestCase):
                                           mod.split(".")[-1] + ".py") if "." in mod else None
                 if not target or not os.path.isfile(target):
                     continue
-                ttree = ast.parse(open(target, encoding="utf-8").read())
+                with open(target, encoding="utf-8") as tf:
+                    ttree = ast.parse(tf.read())
                 defined = set()
                 for n in ast.walk(ttree):
                     if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef,

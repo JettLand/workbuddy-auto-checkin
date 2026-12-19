@@ -136,6 +136,15 @@ class RetryWindowTests(unittest.TestCase):
         self.assertEqual(result, "already")
         self.assertEqual(identity, ("t", "u", "d"))
 
+    def test_token_invalid_passes_through_with_identity(self):
+        """补跑中 run_once 报 token_invalid → 原样透传并带凭证（插件不吞码，交编排二次分派）。"""
+        base = _dt.datetime(2026, 1, 1, 0, 5)
+        self._set_clock(base)
+        self.g["run_once"] = mock.Mock(return_value="token_invalid")
+        result, identity = self._fn()({})
+        self.assertEqual(result, "token_invalid")
+        self.assertEqual(identity, ("t", "u", "d"))
+
     def test_exception_continues_and_increments(self):
         """异常分支仍继续重试，且 attempt 自增（否则无界循环卡死）。"""
         base = _dt.datetime(2026, 1, 1, 0, 5)
